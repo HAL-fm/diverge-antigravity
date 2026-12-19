@@ -1,0 +1,27 @@
+# Releases `antigravity-tool` (`registry.diverge.network/joeberg/antigravity-tool`),
+# by hand: Actions -> release antigravity-tool -> Run workflow.
+#
+# Release this FIRST, then record the emitted digest in
+# `antigravity/src/register.rs` (`DEFAULT_TOOL_DIGEST`) and
+# `antigravity/.diverge/DIVERGE.md` before running `release-antigravity.yml`.
+
+name: release antigravity-tool
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-antigravity-tool
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-image.yml
+    with:
+      image: antigravity-tool
+      folder: antigravity-tool
+      namespace: joeberg

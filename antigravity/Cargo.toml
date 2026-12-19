@@ -1,0 +1,26 @@
+[package]
+name = "diverge-agent-antigravity"
+version = "1.0.5"
+publish = false
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A Diverge agent container that connects Google Antigravity App through diverge-tool-antigravity"
+
+[[bin]]
+name = "diverge-agent-antigravity"
+path = "src/main.rs"
+
+[dependencies]
+diverge-sdk = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true }
+futures-util = { workspace = true }
+rmcp = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }

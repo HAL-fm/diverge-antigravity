@@ -1,0 +1,28 @@
+[package]
+name = "diverge-agentic-loop-agy"
+version = "1.0.5"
+publish = false
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Antigravity CLI (agy) agent container of the Diverge provider protocol"
+
+[[bin]]
+name = "diverge-agentic-loop-agy"
+path = "src/main.rs"
+
+[dependencies]
+diverge-sdk = { workspace = true }
+async-stream = { workspace = true }
+axum = { workspace = true }
+base64 = { workspace = true }
+futures-util = { workspace = true }
+rmcp = { workspace = true }
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+sqlx = { workspace = true, features = ["json"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "process", "rt-multi-thread", "sync"] }
+uuid = { workspace = true }

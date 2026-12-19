@@ -1,0 +1,31 @@
+# diverge-antigravity: Google Antigravity CLI harness (`agy`) and desktop App
+# connector (`antigravity-tool` + `antigravity`) for Diverge.
+[workspace]
+resolver = "3"
+members = ["agy", "antigravity-tool", "antigravity"]
+
+[workspace.package]
+edition = "2024"
+authors = ["Joseph Garrigan"]
+license = "Apache-2.0"
+repository = "https://github.com/HAL-fm/diverge-antigravity"
+
+[workspace.dependencies]
+# The Diverge SDK, from crates.io. One exact version for every member:
+# it is the version of Diverge their images are built for.
+diverge-sdk = { version = "1.0.7" }
+async-stream = { version = "0.3.6" }
+axum = { version = "0.8.9" }
+base64 = { version = "0.22.1" }
+futures-util = { version = "0.3.34", default-features = false, features = ["std"] }
+hex = { version = "0.4.3" }
+reqwest = { version = "0.13.5", default-features = false, features = ["http2", "rustls", "json", "stream"] }
+rmcp = { version = "3.16.0", default-features = false }
+schemars = { version = "1.2.3" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
+sha2 = { version = "=0.11.1" }
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "tls-rustls"] }
+tokio = { version = "1.54.1", default-features = false }
+tower-http = { version = "0.6.11", default-features = false, features = ["fs"] }
+uuid = { version = "1.29.3", features = ["v4"] }

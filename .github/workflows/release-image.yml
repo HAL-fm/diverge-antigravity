@@ -1,0 +1,195 @@
+# Releases one of this repository's images to registry.diverge.network:
+# built for every platform, pushed, and tagged with its version and
+# `latest`.
+#
+# It is not run by itself. Each image has a workflow of its own that
+# calls it, run by hand:
+#   - `release-agy.yml` (`agy`)
+#   - `release-antigravity-tool.yml` (`antigravity-tool`)
+#   - `release-antigravity.yml` (`antigravity`)
+
+name: release image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: The image, by its registry repository's name.
+        required: true
+        type: string
+      folder:
+        description: The folder the image is built from, which holds its Cargo.toml and its Containerfile.
+        required: true
+        type: string
+      namespace:
+        description: The registry namespace, which is the username of the account that owns the registry repository.
+        required: false
+        default: joeberg
+        type: string
+    outputs:
+      digest:
+        description: The digest of the multi-platform image that was published.
+        value: ${{ jobs.publish.outputs.digest }}
+
+env:
+  REGISTRY: registry.diverge.network
+  IDENTITY: https://identity.diverge.network
+  NAMESPACE: ${{ inputs.namespace }}
+
+jobs:
+  # ── The version, and that the run may publish ─────────────────────────
+  version:
+    name: version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      diverge: ${{ steps.diverge.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        name: Read the version from the image's Cargo.toml
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${{ inputs.folder }}/Cargo.toml" | head -n 1)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::${{ inputs.folder }}/Cargo.toml states no version of the form 1.2.3"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - id: diverge
+        name: Read the version of Diverge it is built for
+        run: |
+          set -euo pipefail
+          version=$(python3 .github/scripts/diverge_version.py "${{ inputs.folder }}")
+          echo "Built for Diverge $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/sign-in
+      - name: Check that this repository may publish the image
+        run: |
+          set -euo pipefail
+          basic=$(jq --raw-output --arg registry "$REGISTRY" '.auths[$registry].auth' ~/.docker/config.json)
+          uploads="https://$REGISTRY/v2/$NAMESPACE/${{ inputs.image }}/blobs/uploads/"
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --request POST --header "Authorization: Basic $basic" --header "Content-Length: 0" "$uploads")
+          if [ "$status" != "202" ]; then
+            echo "::error::registry.diverge.network would not take a push to $NAMESPACE/${{ inputs.image }} ($status). Make that repository at the registry, and add this GitHub repository under its Publishers."
+            exit 1
+          fi
+
+  # ── One platform's image, built and pushed by digest ──────────────────
+  build:
+    name: build (${{ matrix.platform }})
+    needs: version
+    runs-on: ${{ matrix.runs-on }}
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux/amd64, arch: amd64, runs-on: ubuntu-24.04 }
+          - { platform: linux/arm64, arch: arm64, runs-on: ubuntu-24.04-arm }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build
+        run: |
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file "${{ inputs.folder }}/Containerfile" \
+            --provenance=false --sbom=false \
+            --cache-to type=local,dest=/tmp/cache,mode=max \
+            .
+      - uses: ./.github/actions/sign-in
+      - name: Push
+        run: |
+          set -euo pipefail
+          docker buildx build \
+            --platform "${{ matrix.platform }}" \
+            --file "${{ inputs.folder }}/Containerfile" \
+            --provenance=false --sbom=false \
+            --cache-from type=local,src=/tmp/cache \
+            --output "type=image,name=$REGISTRY/$NAMESPACE/${{ inputs.image }},push-by-digest=true,name-canonical=true,push=true" \
+            --metadata-file /tmp/metadata.json \
+            .
+          mkdir --parents /tmp/digests
+          jq --raw-output '."containerimage.digest"' /tmp/metadata.json > "/tmp/digests/${{ matrix.arch }}"
+          echo "${{ matrix.platform }}: $(cat "/tmp/digests/${{ matrix.arch }}")"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  # ── The index that names every platform, tagged ───────────────────────
+  publish:
+    name: publish
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digest-*
+          merge-multiple: true
+      - uses: ./.github/actions/sign-in
+      - id: index
+        name: Tag the multi-platform image with its version, and as latest
+        run: |
+          set -euo pipefail
+          name="$REGISTRY/$NAMESPACE/${{ inputs.image }}"
+          version="${{ needs.version.outputs.version }}"
+          sources=()
+          for file in /tmp/digests/*; do
+            sources+=("$name@$(cat "$file")")
+          done
+          docker buildx imagetools create --tag "$name:$version" --tag "$name:latest" "${sources[@]}"
+          digest=$(docker buildx imagetools inspect "$name:$version" --format '{{json .Manifest}}' | jq --raw-output .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          {
+            echo "## ${{ inputs.image }} $version"
+            echo
+            echo "Published as \`$name:$version\` and \`$name:latest\`."
+            echo
+            echo "| | digest |"
+            echo "|---|---|"
+            echo "| **the image, every platform** | \`$digest\` |"
+            for file in /tmp/digests/*; do
+              echo "| linux/$(basename "$file") | \`$(cat "$file")\` |"
+            done
+            echo
+            echo "A Diverge template names the image by the first digest:"
+            echo
+            echo '```json'
+            echo "{\"digest\": \"$digest\", \"references\": [{\"registry\": \"$REGISTRY\", \"name\": \"$NAMESPACE/${{ inputs.image }}\"}]}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: State the version of Diverge it is built for
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+          DIVERGE: ${{ needs.version.outputs.diverge }}
+        run: |
+          set -euo pipefail
+          basic=$(jq --raw-output --arg registry "$REGISTRY" '.auths[$registry].auth' ~/.docker/config.json)
+          address="https://$REGISTRY/namespaces/$NAMESPACE/repositories/${{ inputs.image }}/manifests/$DIGEST"
+          status=$(curl --silent --show-error --output /tmp/stated.json --write-out '%{http_code}' --request PATCH --header "Authorization: Basic $basic" --header "Content-Type: application/json" --data "$(jq --null-input --compact-output --arg version "$DIVERGE" '{diverge_version: $version}')" "$address")
+          if [ "$status" != "200" ]; then
+            echo "::error::registry.diverge.network would not state $DIGEST as built for Diverge $DIVERGE ($status): $(cat /tmp/stated.json)"
+            exit 1
+          fi
+          echo "Stated as built for Diverge $(jq --raw-output .diverge_version /tmp/stated.json)"
+          {
+            echo
+            echo "Built for **Diverge $DIVERGE**, as the registry now states of it."
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,23 @@
+# Releases `agy` (`registry.diverge.network/joeberg/agy`), by hand:
+# Actions -> release agy -> Run workflow.
+
+name: release agy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: release-agy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-image.yml
+    with:
+      image: agy
+      folder: agy
+      namespace: joeberg
