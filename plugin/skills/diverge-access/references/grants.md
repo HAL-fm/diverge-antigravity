@@ -45,7 +45,7 @@ What names one exact record, per kind. The same in a role's grant and in a tool'
 | `identities` | `identities` | `{"issuer":…,"subject":…}` |
 | `roles` | `names` | the role's name |
 | `volumes` | `volumes` | `{"provider":{"issuer":…,"subject":…},"name":"<name>"}` |
-| `providers`, `providers_daemons`, `images` | `identities` | the provider, `{"issuer":…,"subject":…}` |
+| `providers`, `images` | `identities` | the provider, `{"issuer":…,"subject":…}` |
 
 - `template`, `index`, a daemon's id and a tool's `id` and `owner` are what each record's list item shows.
 - A tool another daemon runs cannot be named in a `tools` list: its owner is the other daemon. Reach it by
@@ -64,7 +64,7 @@ What names one exact record, per kind. The same in a role's grant and in a tool'
 | Over | `list` | `agents list` (sends what the grant reaches) |
 | Over | `edit` | `agents edit` of the agent's name, provider or mounts. **Not** needed for a patch that changes only the agent's `tools`: that is judged by an attach grant over `tools_templates` alone |
 | Over | `delete` | `agents delete` |
-| Over | `message` | `agents message` (a chat message and a structured decision alike) |
+| Over | `message` | `agents message` (a chat message and a structured decision alike). Not asked of another daemon's tool that the agent lists: the listing lets that tool message the agent (see `tools`, below) |
 | Over | `logs` | `logs` with `of.type` = `agent` |
 | Over | `download` | `agents download` |
 | Over | `upload` | `agents upload`, and a transfer landing in the agent |
@@ -104,7 +104,7 @@ record lists it). There is no `create`, `edit` or `delete` action.
 | Over | `usage` | `tools memory-usage` and `disk-usage` |
 | Over | `frontend` | `tools frontend` |
 | Over | `api` | `tools api` |
-| Over | `connect` | `tools connect …`: serving the tool's MCP exchanges to a client, **including another daemon whose agent lists this tool** |
+| Over | `connect` | `tools connect …`: serving the tool's MCP exchanges to a client, **including another daemon whose agent lists this tool**. Only a tool that is nobody's in particular (its image's `scope` is `template`) is served; an agent's own tool answers `"not_found"` whatever the grant. **It is judged when a connect opens, and not again while that connect is open**: nothing more is judged for the exchanges and the holds put on it. Another daemon keeps its agent's connect open for as long as that agent lists the tool, so taking the grant away does not close a connect already open: it refuses the next one opened, after a lost connection or a start of either daemon. To end the open ones at once, close the account's connections with `accounts disconnect`. A tool so connected to needs no grant to message the agent the connect is held for |
 | Over | `logs` | `logs` with `of.type` = `tool` |
 | Over | `request` | being asked by `requests create`: a request reaches the tool (named by itself, by a tag, or through `"all"`) only where this grant reaches it |
 | Tagging | `tag`, `untag` | `tools tag` / `untag` |
@@ -113,8 +113,14 @@ record lists it). There is no `create`, `edit` or `delete` action.
 `agents`, `in_use`, `all_tags`, `any_tags`, `created_from`, `created_to`.
 
 A tool another daemon runs, which an agent here lists, is a tool here too: `get`, `list` and `logs` reach it
-(it carries no tags, so reach it by `"any"` or `owners`). None of the other actions does anything for it
+(it carries no tags and no `mode`, so reach it by `"any"` or `owners`; a `within` that names `modes`
+reaches none). None of the other actions does anything for it
 here; its container is the other daemon's.
+
+**Listing another daemon's tool on an agent is itself a permission.** That tool may message that agent (a
+chat message or a structured decision), which starts the agent if it is down, and with `watch` it reads the
+agent's log for that run. No grant is judged for it, on this daemon or on the tool's: not `message` over the
+agent here, and no grant the tool's program declares there. Taking the tool from the agent ends it.
 
 ## tools_templates
 
@@ -170,7 +176,9 @@ Tag to tag (any template tagged `approved`, on any agent tagged `crew`):
 
 **Another daemon's tool** has no template on this daemon, so nothing here can test its tags, creator or
 dates. An attach grant reaches it only where `within` is `"any"`, or is a filter that names its template's
-id in `ids` **and nothing else**. Adding one also needs `relay` over the daemon's record:
+id in `ids` **and nothing else**. Adding one also needs `relay` over the daemon's record. Whoever holds the
+two may let that tool message the agent: see "Listing another daemon's tool on an agent is itself a
+permission" under `tools`.
 
 ```json
 {"tools_templates":{"actions":["attach","detach"],"within":{"ids":["<tool template id>"]},"agents":"any"}}
@@ -182,7 +190,7 @@ id in `ids` **and nothing else**. Adding one also needs `relay` over the daemon'
 `within` here is `"any"` or a **provider reach**: `{"identities":[{"issuer":…,"subject":…}],"all_tags":[…],"any_tags":[…]}`,
 each member optional. A grant names providers by `identities`, or by tags (every one of `all_tags` and any one
 of `any_tags`), and never both in one grant: that is refused. Write a grant for each. No other member decodes. The same reach is the `within` of
-`providers_daemons` and of `images`.
+`images`.
 
 | Shape | Action | Allows |
 |---|---|---|
@@ -193,20 +201,6 @@ of `any_tags`), and never both in one grant: that is refused. Write a grant for 
 | Over | `delete` | `providers delete` |
 | Over | `read` | `images read` (whether an image can be supplied, and its manifests, blobs, proof and DIVERGE.md): the daemon asks only the providers the grant reaches |
 | Tagging | `tag`, `untag` | `providers tag` / `untag` |
-
-## providers_daemons
-
-What is done *through* providers to the daemons connected to them. Over shape only; `within` is `"any"` or
-a provider reach (identities, tags, or both: see `providers` above).
-
-| Action | Allows |
-|---|---|
-| `list` | `providers daemons list`: only routes through reached providers are listed |
-| `listen` | `providers daemons listen`: only messages that came through reached providers |
-| `message` | `providers daemons message`: sent through no provider the grant does not reach |
-
-Examples: `{"providers_daemons":{"actions":["list","listen","message"],"within":"any"}}`,
-`{"providers_daemons":{"actions":["list"],"within":{"identities":[{"issuer":"…","subject":"ronald.provider"}]}}}`.
 
 ## images
 
@@ -243,10 +237,12 @@ Remote daemons' records.
 | Tagging | `tag`, `untag` | `daemons tag` / `untag` |
 
 `relay` is the one permission to use a remote daemon. There is no `connect` or `read` over daemons: a role
-that still lists either does not decode and must be edited to `relay`. What the remote daemon then allows
+that lists either does not decode. What the remote daemon then allows
 the account the record names is the remote's own to judge.
 
 `within`: `ids`, `issuers`, `creators`, `connected`, `all_tags`, `any_tags`, `created_from`, `created_to`.
+`connected` is whether this daemon has a connection open to the remote now. It keeps connections open
+whether or not anything uses them, so `connected` reads "reached now", never "in use".
 
 ## accounts
 
@@ -344,7 +340,6 @@ The identities signed in on the daemon's host.
  {"tools":{"actions":["get","list","logs"],"within":"any"}},
  {"tools_templates":{"actions":["get","list"],"within":"any"}},
  {"providers":{"actions":["get","list","read"],"within":"any"}},
- {"providers_daemons":{"actions":["list"],"within":"any"}},
  {"daemons":{"actions":["get","list"],"within":"any"}},
  {"accounts":{"actions":["get","list"],"within":"any"}},
  {"roles":{"actions":["get","list"],"within":"any"}},

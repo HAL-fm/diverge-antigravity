@@ -22,8 +22,11 @@ diverge run agents create request-schema
 
 ## Order of operations
 
-1. An image is in the provider's store and you know its digest (`diverge-images`).
-2. `agents templates create` → the template id. Any credential the image needs goes in its `arguments`.
+1. You know the image's digest: for an image at the registry, its latest
+   (`curl -s https://registry.diverge.network/namespaces/<namespace>/repositories/<image>/tags/latest`), or
+   for one built into the provider's store, the digest the build printed (`diverge-images`).
+2. `agents templates create` → the template id. Any credential the image takes as an argument goes in its
+   `arguments`; its `DIVERGE.md` says.
 3. `agents create` → the agent (nothing runs yet, unless its image is eager: then its container starts now
    and stays up; see "Lazy and eager agents").
 4. Give it tools if wanted: `agents edit` on `/tools/<tool template id>` (below, and `diverge-tools`).
@@ -52,7 +55,7 @@ and hashes the same anywhere; one that names a provider belongs to the daemon th
 ```bash
 diverge run agents templates create '{
   "type": "agent",
-  "image": {"digest": "sha256:b031dd…", "references": [{"registry": "docker.io", "name": "diverge-local/python"}]},
+  "image": {"digest": "sha256:…", "references": [{"registry": "registry.diverge.network", "name": "diverge/python-agent"}]},
   "extra_memory": 0,
   "extra_disk": 0,
   "arguments": {"python": "…script source…"}
@@ -95,8 +98,8 @@ TPL="$(diverge run agents templates create --jq '.created // .exists' "$(cat tem
 A template cannot be edited: a changed body is a new template with a new id.
 
 **Dependencies are not a template member.** The tools an agent depends on are declared by the agent's
-*program* when its container registers. For the agent-loop images in this repository that declaration is
-copied from `arguments.dependencies`, a list of tool templates (image, extra_memory, extra_disk,
+*program* when its container registers. Which tools those are is the image's own, written into its program
+or taken from its arguments, as its `DIVERGE.md` says: a list of tool templates (image, extra_memory, extra_disk,
 arguments; the tool image's own `DIVERGE.md` states its `mode` of `lazy` or `eager` and its `scope` of `instance` or `template`; a tool
 whose image says lazy and `instance` may also mount the agent's own paths, and any tool may name a provider and volumes). Each image must be a `tool` image. A declared template is the same tool template `tools templates create` makes, with the same id. The daemon deploys them when the agent's container starts; each is then held and undeployed by its own idle time, and the agent's next loop deploys again any that went down.
 See `diverge-tools` for the full shape and what each mode and scope means.
@@ -159,7 +162,7 @@ none of it.
   after the template's. With no provider in effect, naming one is an error.
 - `fuse_file_mounts`, `fuse_directory_mounts`: extra files or directories of any provider's volume, served
   live through the daemon, mounted after the template's. A mount that names a `daemon` reaches a volume on
-  another daemon.
+  another daemon, over one of the connections this daemon keeps to that daemon.
 
 Mount shapes, rules and edit patches are in [references/mounts.md](references/mounts.md). There is no
 environment, entrypoint or port to set: the mounts and the template's arguments are the only provisioning.
@@ -240,12 +243,21 @@ agent's), `"active"`, `"forbidden"`, `{"error":…}`.
 
 `tools` is the one member a create cannot set, and the one that may change while the agent runs. It is an
 object keyed by tool template id: `{}` for a tool of this daemon, `{"daemon":"<daemon record id>"}` (with
-optional `route` and `agent`) for another daemon's. One tool per template id.
+an optional `route`) for another daemon's. One tool per template id.
 
 - **Add** `{"op":"add","path":"/tools/<id>","value":{}}`: the template must exist (`tools templates
   create`). On a running agent the tool is deployed and waited for, then served, and the agent is told its
   tool list changed; a tool that cannot be deployed is not added. On a stopped agent only the record is
   written and the next start deploys it.
+- **Add another daemon's tool** `{"op":"add","path":"/tools/<id>","value":{"daemon":"<daemon record id>"}}`:
+  this daemon connects to the tool at once, for this agent, whether or not the agent's container runs,
+  and keeps that connect open for as long as the agent lists the tool. A tool that cannot be reached, is
+  not there or is not allowed is not added: the entry fails with `{"error":…}`. On a running agent the add
+  also waits for the other daemon to hold the tool, and a tool that daemon cannot start is not added.
+  **Listing it lets that tool message this agent.** The tool may send the agent a chat message or a
+  structured decision at any time the tool itself runs, which starts the agent's container if it is down,
+  and with `watch` it reads the agent's log for that run. No grant is asked for those messages on either
+  daemon: the entry is the permission, and taking the tool from the agent ends it. See `diverge-daemons`.
 - **Take** `{"op":"remove","path":"/tools/<id>"}`: refused for that entry with `"active"` while this agent
   has a tool call or a resource read into that tool unanswered. A tool the agent's image also declares
   stays served. A tool nothing has any more is deleted.
@@ -282,8 +294,8 @@ diverge run agents untag  '{"agent":{"name":"echo"},"tags":["blue"]}'          #
   and is left alone; so does one with a tool that would go with it (one it owns, or one nothing else has)
   that has a call or a read unanswered. Wait and retry.
 - **Its tools go with it.** Every tool the agent owns (an image whose `scope` is `instance`) is deleted with
-  it, with that tool's `instance` database, and any connect open on it is closed. A tool it shared is left
-  to whatever else has it, and deleted if nothing does.
+  it, with that tool's `instance` database. A tool it shared is left to whatever else has it, and deleted
+  if nothing does. Its connect to each tool of another daemon's that it lists is closed.
 - Tags are plain strings. Tagging an existing tag, or untagging an absent one, is not a failure. Tags are
   what grants and filters select by (`diverge-access`).
 
@@ -329,13 +341,27 @@ Rules:
   or `agents connect` runs on an agent that is down.
 - **A message for an agent that is already up** first brings back any tool it has that has gone down
   since. One that cannot be brought back fails the message, and nothing is delivered.
+- **Another daemon's tool is waited for too.** The agent's start, and a message for an agent that is
+  already up, wait for the other daemon to answer that the tool runs and is held for this agent. A daemon
+  that cannot be reached, or cannot start the tool, fails the start or the message with that reason.
 - **The agent holds its tools** while it is starting (from its registration), while a message is on its way
   into it, and while it is active. A start for anything but a message lets them go when it finishes, and
-  each then idles out by itself.
+  each then idles out by itself. Another daemon's tool is held at the same moments, by a hold this daemon
+  asks of the other daemon, and idles out on that daemon's idle time.
 - The request waits for all of that, however long it takes; use `--timeout` if you need a bound. An
   abandoned request does not recall the message.
-- **Order**: messages to one agent are delivered in the order one connection sent them. Each CLI command is
-  its own connection, so run commands one after another when order matters.
+- **Order**: an agent takes its messages in the order the daemon received them, whoever sent them,
+  whatever connection each came on, and whether it named the agent by name or by template and index. The
+  order is each agent's own: nothing is said of two messages for two agents.
+  - Two messages sent on one connection arrive in the order they were sent. On two connections they arrive
+    in whichever order the network brings them. **Each CLI command is its own connection**: when order
+    matters, run the commands one after another, each only after the one before has answered.
+  - A message that carries `relay` is ordered by the daemon it is relayed to, as it arrives there.
+  - A message that is refused (`"forbidden"`, no such agent, content the image does not take) takes no
+    place and holds nothing back.
+  - One limit: a message written with a name the agent was given only after a later message for it had
+    been looked up is not ordered against that later one. `{"template":…,"index":…}` never changes and is
+    always ordered.
 - **Joining**: messages that are waiting while the agent starts are joined, in order, into its first turn as
   one user message. Text parts stay separate blocks.
 - **Idle stop**: once a lazy agent is inactive and unused for the daemon's `idle_seconds` (default 10), its
@@ -353,6 +379,10 @@ Rules:
   a dependency that did not deploy, no capable provider). The same failure is kept in the agent's log.
 - A first message that fails with "connection ended before the channel answered" usually means dependency
   tools were still deploying. Send it again.
+- **`account`** is a member only a tool's own program gives. With it the request is for another daemon's
+  agent, sent over the connect that daemon holds to the tool for that agent, and it answers
+  `"not_connected"` when no such connect is held. From the CLI, and from any requester but a tool's own
+  container, a body that names `account` answers `"forbidden"`. See `diverge-development`.
 
 ### Structured decisions
 
@@ -410,11 +440,14 @@ Rules:
 - **Modalities**: `content` is held to the image's `structured_decisions.prompt_modalities`; every
   question's `instructions` to its `instruction_modalities`; every option `description` and every score
   level to its `choice_modalities`. The answer lists what was carried and not taken, by where.
-- **Order**: chat messages and decisions to one agent are taken in the order they were sent, whichever
-  each is. A decision is not queued onto a running turn: it waits until the agent has finished everything
-  before it and is idle, runs alone, and finishes before anything after it starts. So `"delivered"` for a
-  decision can come long after it was sent, and a chat sent after a decision waits for the decision to
-  finish.
+- **Order**: chat messages and decisions to one agent are taken in one order, the order the daemon
+  received them in, whichever each is (see **Order** under [Messaging](#messaging)). Chat and decisions
+  never share a run. A decision starts a run of its own, or joins one a decision started, where the agent
+  answers several at once if its image can (an image that cannot takes them one at a time). It waits for
+  a chat run to end, and a chat sent after a decision waits for the decisions' run to end. So
+  `"delivered"` for either can come long after it was sent.
+- **Answers carry their decision's key**, so answers said in any order still land on the right decision:
+  the log gives each the `id` of the decision it answers.
 - Nothing takes a decision back.
 
 ### Watching
@@ -466,14 +499,15 @@ deployed            container is up on a provider (names the provider)
 undeployed          container is down: {"interrupted":false} and no "reason" when it was asked to stop
 ```
 
-- `undeployed` with a `reason` is an unexpected end: `provider_lost`, `provider_disabled`,
+- `undeployed` with a `reason` is an unexpected end: `provider_lost` (the connection the run was on ended, whatever other connections the daemon has to that provider), `provider_disabled`,
   `provider_edited`, `daemon_stopped`, `daemon_died` (the daemon was killed; the entry was written at its next start, so its time is the restart's), `mount_lost` (a FUSE mount lost its serve), `exited` (the container exited by itself) or `failed` (an `error`
   item just before says how). `interrupted: true` means it was working when it went down.
 - `deployed` carries `cause`, what found the container down and started it: `message`, `connect` (an `agents connect` scope opening), `dependency_tool`, `create` (an eager agent was created, and its container started with it), `restart` (an eager agent was started again: after its container ended, or at the daemon's start), or one of `download`, `upload`, `transfer`, `filetree`, `exec`, `terminal`.
   `dependency_tool` means a tool of this agent's that mounts its files was deployed while the agent was
   down; that tool holds the agent's container up for
   as long as the tool is up.
-- A run that never came up keeps an `error` item and no `deployed`.
+- A run that never came up keeps an `error` item and no `deployed`. An eager agent that keeps failing to
+  start keeps one `error` whose `count` rises with each try (see `diverge-logs`).
 - A `command` item (`path`, `request`, `allowed`) is one request the agent's own container put to the
   daemon. It makes the agent neither active nor inactive.
 - Each user part carries `sender` (who sent the message) and `key` (which message it belongs to). One the

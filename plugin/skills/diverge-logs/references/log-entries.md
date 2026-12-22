@@ -30,12 +30,12 @@ uses the container afterwards is not recorded.
 | `cause` | Whose | Meaning |
 |---|---|---|
 | `message` | agent | A message for the agent, which starts a loop. |
-| `connect` | agent, tool | A connect scope opening: `agents connect` on an agent, `tools connect` on a tool. Also, for a tool an agent has, an exchange run as that agent on an `agents connect` scope that found the tool down. |
+| `connect` | agent, tool | A connect scope opening: `agents connect` on an agent, `tools connect` on a tool. Also, for a tool an agent has, an exchange run as that agent on an `agents connect` scope that found the tool down. On a tool it is also a list, a call or a read on an open `tools connect` scope that found the tool down, and a hold asked for on one: another daemon holding the tool for an agent of its own that is starting, has a message on its way or is active. |
 | `registration` | tool | An agent's container started and its program declared the tool, of either scope, lazy or eager. A tool the agent's record lists as well still says `registration`. |
-| `agent_deployed` | tool | An agent whose record lists the tool was deployed: every tool an agent has is deployed with it. Another daemon's tool among them. |
+| `agent_deployed` | tool | An agent whose record lists the tool was deployed: every tool an agent has is deployed with it. Another daemon's tool says this only where the agent's start opened the first connect to it. |
 | `agent_active` | tool | The tool had gone down while an agent that has it stayed up, and was brought back for that agent: before a message was delivered to it, or by an exchange of its own container that found the tool down. |
-| `attachment` | tool | An agent came to have it: an eager tool an agent now declares or lists, or any tool listed on an agent (`agents edit`) while that agent's container runs. |
-| `restart` | eager agent, eager tool | An eager agent, or an eager tool still held, was started again: after its container ended, or at the daemon's start. |
+| `attachment` | tool | An agent came to have it: an eager tool an agent now declares or lists, or any tool listed on an agent (`agents edit`) while that agent's container runs. Another daemon's tool is connected to as it is listed, whether or not the agent's container runs, and says this too. |
+| `restart` | eager agent, eager tool, another daemon's tool | An eager agent, or an eager tool still held, was started again: after its container ended, or at the daemon's start. A lazy tool whose container ended without being asked to while something held it (an agent that has it starting, with a message on its way or active, or a hold from another daemon) was started again. For another daemon's tool, lazy or eager: the connect of an agent that lists it was opened again, after it was lost or at this daemon's start. |
 | `create` | eager agent | The agent was created, and its container started with it. |
 | `dependency_tool` | agent | A tool of the agent's that mounts the agent's files was deployed while the agent's container was down. |
 | `download`, `upload`, `transfer`, `filetree`, `exec`, `terminal` | agent, tool | That request into the container. A transfer's destination says `transfer`. |
@@ -45,12 +45,12 @@ uses the container afterwards is not recorded.
 
 | `reason` | Meaning |
 |---|---|
-| `provider_lost` | The connection to the provider the run was on ended. |
+| `provider_lost` | The connection the run was on ended: one of those the daemon keeps to the run's provider, which may have others open still. |
 | `provider_disabled` | The provider was disabled (`providers disable`). |
-| `provider_edited` | The provider's record was edited so that its `ips` no longer admit the connected provider's source address, which closes the connection. No other edit does. |
+| `provider_edited` | The provider's record was edited so that its `ips` no longer admit the source address of the connection the run was on, which closes that connection. No other edit closes one. |
 | `daemon_stopped` | The daemon stopped. |
 | `daemon_died` | The daemon ended without stopping (killed, or its host went down), so the run's end was never written. The daemon wrote it at its next start, before dialling any provider: any open call or read answered interrupted, `inactive` if it was working, then this `undeployed`. **Its `created` is the restart's time, not when the run really ended.** |
-| `mount_lost` | A FUSE mount of the run's lost its serve: the provider holding the mounted volume went, or the connection to the daemon the volume is on went, at any hop. |
+| `mount_lost` | A FUSE mount of the run's lost its serve: a connection the serve was on ended, to the provider holding the mounted volume or to the daemon the volume is on, at any hop. |
 | `exited` | The container exited on its own. |
 | `failed` | The run's stream failed; the `error` entry kept just before says how. |
 
@@ -82,8 +82,12 @@ with no `sender` and no `key`.
 connection):
 
 - `{"type":"client","identity":{"issuer":…,"subject":…}}`: an account or administrator, with `agents message`.
+  It carries `"via":[{"issuer":…,"subject":…},…]` where the message was relayed here: the clients it was
+  relayed for, furthest first.
 - `{"type":"agent","template":…,"index":…,"name":…}`: another agent, through the daemon.
-- `{"type":"tool","template":…,"owner":…}`: a tool, through the daemon.
+- `{"type":"tool","template":…,"owner":…}`: a tool, through the daemon. A tool another daemon runs, which
+  this agent lists, is a sender too, its `owner` `{"daemon":{"daemon":"<daemon record id>",…}}`: it sent
+  the message over the connect held for this agent.
 
 ### What the agent said and did
 
@@ -97,7 +101,7 @@ connection):
 | `assistant_refusal` | The model declining. | `text` |
 | `tool_response` | A tool call's result. | `id` (the call's `id`), `content`, `structuredContent`, `isError` |
 | `notification` | Something about the run itself. | `message`, `is_fatal` |
-| `error` | The run that would not start, or the message the agent refused, in the words the daemon received. | `error`: an arbitrary JSON value |
+| `error` | The run that would not start, or the message the agent refused, in the words the daemon received. The same error again with nothing between is counted on this entry rather than kept as a new one. | `error`: an arbitrary JSON value; `count`: how many times in a row, `1` for once; `latest`: when the last of them happened (`created` is the first) |
 | `command` | A request the agent's own container put to the daemon. Makes the agent neither active nor inactive. | `path`, `request`, `allowed` |
 
 - The six assistant types and `tool_response` may carry `parent_tool_call_id`: absent, the main thread;
@@ -114,7 +118,7 @@ The daemon's own record of every exchange it routed into the tool; never the too
 
 | `type` | Meaning | Members |
 |---|---|---|
-| `deployed`, `active`, `inactive`, `undeployed` | The run's life, as above. For another daemon's tool that an agent here lists, `deployed` means this daemon holds the other daemon's connect. | as above |
+| `deployed`, `active`, `inactive`, `undeployed` | The run's life, as above. For another daemon's tool that an agent here lists, `deployed` means a connect this daemon holds to it, for any agent, is open, and `identity` is the identity of the daemon the record names, not a provider's. A connect is open for as long as an agent here lists the tool and the other daemon is reached, so `deployed` is kept when the first agent's connect opens and `undeployed` when the last one closes: with `reason` `provider_lost` where that connect was lost, the connection it was on to the other daemon having ended, with none where the last agent lists the tool no more. Neither says whether the tool's container runs on the other daemon. | as above |
 | `call` | A `tools/call` routed into the tool. Kept before the tool is asked. | `caller`, `name` (the tool's own name for it, not the prefixed one the agent saw), `arguments` |
 | `call_result` | The tool's answer, whole (an answer the tool marked an error included). | `call` (the call's `logs_index`), `result` (`content`, `structuredContent`, `isError`) |
 | `call_error` | The tool did not answer: it could not be started, or the exchange failed. | `call`, `error` |
@@ -124,16 +128,18 @@ The daemon's own record of every exchange it routed into the tool; never the too
 | `read_error` | The tool did not answer, or answered with an error. An agent's read is asked of each served tool in turn; each one asked keeps its own `read`, and each that did not hold the resource its own `read_error`. | `read`, `error` |
 | `read_interrupted` | The read was still open when the run went down. | `read` |
 | `notification` | One notification the tool sent, as MCP JSON. | `to` (the caller whose session it was sent on), `notification` (`method`, `params`) |
-| `error` | An error of the daemon's own, met keeping the tool. Never an ask's answer. | `error` |
+| `error` | An error of the daemon's own, met keeping the tool. Never an ask's answer. Counted as an agent's `error` is. | `error`, `count`, `latest` |
 | `command` | A request the tool's own container put to the daemon. | `path`, `request`, `allowed` |
 
 - Every `call` and `read` is answered exactly once in the log, by the entry whose `call` / `read` equals
   its `logs_index`.
 - `caller` is `{"kind":"agent","image":…,"template":…,"index":…,"name":…}` for an agent's container,
   `{"kind":"client","identity":{"issuer":…,"subject":…},"scope":"<uuid>"}` for a client reaching the tool
-  over `tools connect` (another daemon whose agent lists the tool appears this way, as the account it
-  connects as), or `{"kind":"tool","tool":{"kind":"tool","image":…,"template":…,"owner":…},"scope":"<uuid>"}`
+  over `tools connect`, or `{"kind":"tool","tool":{"kind":"tool","image":…,"template":…,"owner":…},"scope":"<uuid>"}`
   for another tool's container reaching it over `tools connect`.
+- Another daemon whose agent lists the tool appears as a `client`, the account it connects as, with
+  `"agent":{"template":…,"index":…}` beside `identity` and `scope`: the agent the connect is held for, as
+  that account stated it. Each of its agents has a connect of its own, so each has a `scope` of its own.
 - `tools/list` and `resources/list` are neither logged nor counted as activity.
 
 ## Command log (`account`, `admin`)

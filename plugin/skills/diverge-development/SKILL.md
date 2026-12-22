@@ -1,6 +1,6 @@
 ---
 name: diverge-development
-description: Making an agent or a tool of your own for Diverge and releasing it, from the program to a published image — the working examples to read first (the repositories the Diverge README links under Examples), what the program inside the image must answer (`POST /register`, a tool's `/mcp`, an agent's `/run` and `/enqueue`, on `$PORT` or 8080), the image's `.diverge/DIVERGE.md` and Containerfile, testing the program on your own machine, building the image with `diverge run images build` and testing it with the CLI (a tool by listing it on a test agent with `agents edit` and calling it with `agents connect` or `tools connect`, an agent by `agents message` with `watch`), and publishing at `registry.diverge.network`: getting the token for the registry's API from the CLI (`diverge identity.diverge.network accounts token`), creating the registry repository, adding a GitHub repository as its trusted publisher, the GitHub Actions release workflow (ready to copy, in this skill's `assets/`), recommendations for releases, and stating the version of Diverge an image is built for (`diverge_version`). Load it when asked to write, scaffold, build, test, publish or release a Diverge agent image or tool image, to set up its registry repository, its trusted publisher or its release workflow, or to say or change which version of Diverge an image supports.
+description: Making an agent or a tool of your own for Diverge and releasing it, from the program to a published image — the working examples to read first (the images at the registry, https://diverge.network/registry, and the repositories they are built from), what the program inside the image must answer (`POST /register`, a tool's `/mcp`, an agent's `/run` and `/enqueue`, on `$PORT` or 8080), the image's `.diverge/DIVERGE.md` and Containerfile, testing the program on your own machine, building the image with `diverge run images build` and testing it with the CLI (a tool by listing it on a test agent with `agents edit` and calling it with `agents connect` or `tools connect`, an agent by `agents message` with `watch`), and publishing at `registry.diverge.network`: getting the token for the registry's API from the CLI (`diverge identity.diverge.network accounts token`), creating the registry repository, adding a GitHub repository as its trusted publisher, the GitHub Actions release workflow (ready to copy, in this skill's `assets/`), recommendations for releases, and stating the version of Diverge an image is built for (`diverge_version`). Load it when asked to write, scaffold, build, test, publish or release a Diverge agent image or tool image, to set up its registry repository, its trusted publisher or its release workflow, or to say or change which version of Diverge an image supports.
 ---
 
 # Developing an agent or a tool for Diverge
@@ -27,23 +27,20 @@ tokens in `diverge-config`.
 
 ## 1. Read a working example first
 
-Do not start from nothing. **Open the Diverge README
-([github.com/divergenetwork/Diverge](https://github.com/divergenetwork/Diverge)) and read its Examples
-section.** Each entry there is a repository of its own that builds an image and releases it to
-`registry.diverge.network` from GitHub Actions, through a trusted publisher, as this skill describes. Pick
-the one nearest to what you are making and read its program, its `.diverge/DIVERGE.md`, its Containerfile and its `.github` folder
-before you write yours.
+Do not start from nothing. **Open the registry's [agents](https://diverge.network/registry/agents) and
+[tools](https://diverge.network/registry/tools).** Each image's page states what the image does and names the
+repository it is built from. Pick the one nearest to what you are making and read its program, its
+`.diverge/DIVERGE.md`, its Containerfile and its `.github` folder before you write yours.
 
 | you are making | read |
 |---|---|
-| a tool | Messenger, in the README's Examples |
-| an agent with no model | Python-Agent |
-| an agent that runs a model or a coding harness | the unofficial OpenRouter, Codex and Claude Code agents |
-| an agent that asks other agents | Objective-Superintelligence |
+| a tool | Messenger: `diverge/messenger`, from [divergenetwork/Messenger](https://github.com/divergenetwork/Messenger) |
+| an agent with no model | Python-Agent: `diverge/python-agent`, from [divergenetwork/Python-Agent](https://github.com/divergenetwork/Python-Agent) |
+| an agent that runs a model or a coding harness | the unofficial OpenRouter, Codex and Claude Code agents: `ronald/openrouter-unofficial-agent`, `ronald/codex-unofficial-agent` and `ronald/cc-unofficial-agent`, from [WiggidyW/diverge-openrouter-unofficial](https://github.com/WiggidyW/diverge-openrouter-unofficial), [WiggidyW/diverge-codex-unofficial](https://github.com/WiggidyW/diverge-codex-unofficial) and [WiggidyW/diverge-cc-unofficial](https://github.com/WiggidyW/diverge-cc-unofficial) |
+| an agent that asks other agents | Objective-Superintelligence: `diverge/objective-superintelligence`, from [divergenetwork/Objective-Superintelligence](https://github.com/divergenetwork/Objective-Superintelligence) |
 
-The Diverge repository itself also holds images, built from its own workspace and not released one by one:
-`diverge-examples/tools/*` (small tools: `memory` is the smallest), `diverge-tools/*`, `diverge-agents/*`.
-They show the contract; the linked repositories also show a release.
+The Diverge repository itself holds no image to read: its `diverge-agents` and `diverge-tools` are deprecated,
+no longer built or maintained.
 
 ## 2. What the program must answer
 
@@ -56,7 +53,7 @@ proxy, which the provider puts beside it at run time. **The proxy is never part 
 | both | `POST /register`, once, before anything else | `2xx` with `{"dependencies":[…],"permissions":[…]}`; a non-`2xx` refuses the arguments, in the program's words |
 | tool | `/mcp` | an MCP server over Streamable HTTP, already serving when `/register` is answered, whose `initialize` answer carries `serverInfo.name` |
 | agent | `POST /run` | `2xx` as `text/event-stream`, each `data:` one chunk of the run; the stream's end is the run's end |
-| agent | `POST /enqueue` | `204`: the messages are accepted into the run in progress; `409 {"kind":"closed"}` once the run has taken its last look |
+| agent | `POST /enqueue` | `204`: the item is accepted into the run in progress, at once or held until the program can take it; `409 {"kind":"closed"}` once the run has taken its last look |
 
 Rules:
 
@@ -74,6 +71,13 @@ Rules:
   is what a person reads in the log as the start error.
 - **A second `/register` is refused**: `409 {"kind":"registered"}`. An agent's `/run` before the first is
   refused with `{"kind":"unregistered"}`.
+- **`/enqueue` is tagged, like `/run`**: `{"type":"chat","messages":[…]}` or one
+  `{"type":"structured_decisions","key":…,"content":[…],"questions":[…]}`. Chat only ever arrives at a chat
+  or autonomous run, decisions only at a run a decision started. Answer every decision with a
+  `structured_decisions_response` that carries the decision's `key`; answer several at once if the program
+  can. A program that answers one decision at a time holds the next decision's `/enqueue` (answers it late)
+  until it is free: nothing else is sent meanwhile. Ending the run while holding one is fine: the proxy
+  drops the call when the run's stream ends and starts the next run on it.
 - **Both members of the answer may be left out.** `dependencies` are the tool images an agent's program
   asks the daemon to deploy for it; a tool's are ignored. `permissions` are the grants the program holds
   when it asks the daemon for things. Ask for none you do not use.
@@ -92,6 +96,86 @@ rather than writing the wire by hand: [`diverge-sdk`](https://crates.io/crates/d
 (`diverge_sdk::container_proxy::inside`) and [`@diverge/sdk`](https://www.npmjs.com/package/@diverge/sdk)
 for TypeScript. **Depend on one exact version of the SDK** (`diverge-sdk = "1.0.5"`): it is the version of
 Diverge the image is built for (step 9).
+
+### Who is calling a tool
+
+The daemon states who is calling on every request a tool receives, and replaces whatever the caller sent
+there: under `diverge.network` in the params' `_meta` of the four MCP requests (`tools/list`,
+`resources/list`, `tools/call`, `resources/read`), and in the `diverge.network` header of every frontend
+and API request. A tool reads the caller from there and from nowhere else; the Rust SDK reads it with
+`diverge_sdk::shared::mcp::attestation::request`.
+
+```json
+{"kind":"agent","image":{…},"template":"<agent template id>","index":3,"name":"echo"}
+{"kind":"client","identity":{"issuer":"…","subject":"…"},"scope":"<uuid>"}
+{"kind":"client","identity":{"issuer":"…","subject":"…"},"scope":"<uuid>","agent":{"template":"<agent template id>","index":2}}
+{"kind":"client","identity":{"issuer":"…","subject":"…"},"via":[{"issuer":"…","subject":"…"}],"scope":"<uuid>","agent":{"template":"<agent template id>","index":2}}
+{"kind":"tool","tool":{"kind":"tool","image":{…},"template":"<id>","owner":"template"},"scope":"<uuid>"}
+{"kind":"public","scope":"<uuid>"}
+```
+
+- `agent`: an agent of the daemon that runs the tool. It has no `scope`, and is one caller however it comes.
+- `client`: an account of that daemon's, over `tools connect`, `tools frontend` or `tools api`. `tool`:
+  another tool's container. `public`: a request through a public URL, never an MCP call.
+- **A `client` that carries `agent` is another daemon's agent.** A daemon whose agent lists the tool
+  connects as its account and states that agent, by its template and its index on its own daemon. Each
+  such agent has a connect of its own, so a `scope` and an MCP session of its own.
+- **`agent` is the account's word, not the daemon's.** The daemon vouches for `identity`, which the
+  handshake established, and for no more than that the account stated `agent` when it opened the connect.
+- **`via` is who the account connected for.** A connect relayed to this daemon through others is the last
+  daemon's account, and each daemon along the way added the client it relayed for, furthest first. So
+  `identity` B with `"via":[A]` is A's agent, reached through B; `identity` B with no `via` is B's own. Like
+  `agent`, it is the account's word.
+- `agent` is absent over a connect that stated none, on a frontend request and on an API request.
+- **Know such an agent by `identity`, `via`, `agent.template` and `agent.index`**, never by `scope`. Those
+  stay the same for as long as the agent exists, across every reconnect; a `scope` is one connect's, and
+  differs each time the connect is opened. No name is told. An absent `via` and an empty one are the same.
+- Only an image whose `DIVERGE.md` says `"scope":"template"` is reached from another daemon.
+
+### Messaging the agent a connect is held for
+
+A tool may ask the agent behind such a caller something. Its program puts an `agents message` request to
+its own daemon, as it puts any request, with `account` the caller's `identity` — and the caller's `via`
+inside it, where the caller has one — and `agent` the caller's `agent`:
+
+```json
+{"account":{"issuer":"…","subject":"…"},"agent":{"template":"<agent template id>","index":2},
+ "type":"chat","content":[{"type":"text","text":"your build finished"}],"watch":true}
+{"account":{"issuer":"…","subject":"…","via":[{"issuer":"…","subject":"…"}]},"agent":{"template":"<agent template id>","index":2},
+ "type":"chat","content":[{"type":"text","text":"your build finished"}]}
+```
+
+- The tool's daemon sends it over the connect that account holds to this tool for that agent, with that
+  `via` (the newest, where two are open). The agent's daemon serves it as any message for that agent: the same checks of its
+  content, the same place in the agent's order, the same answers, watched or not. It starts the agent's
+  container if it is down, and the sender in the agent's log is the tool.
+- **It takes no permission.** The program declares no grant for it and none is judged on either daemon:
+  the agent's record listing the tool is what allows it.
+- **`agent` is by template and index.** With `account`, a name is `{"error":…}`.
+- **`"not_connected"`**: no connect is held on this tool for that account's agent. The agent's daemon is
+  not connected at that moment (it cannot reach this daemon, or it is still opening its connect again
+  after a lost connection or a start of either daemon), the agent lists the tool no more, or the one open
+  was made by hand and takes no message. Nothing was sent to anyone.
+- **`"forbidden"`**: a request that names `account` and does not come from a tool's own container.
+- **It works whenever the tool itself is running.** The agent's daemon keeps that agent's connect open for
+  as long as the agent lists the tool, whether or not the agent's container runs and whatever the image's
+  `mode`, and opens it again when it is lost. What the image's `mode` decides is when the tool's own
+  container runs, and so when it can send:
+  - `"mode":"lazy"`: the container runs only while something holds or uses it, and is stopped the
+    daemon's idle time after the last of that. Among what holds it: an agent that has the tool is starting,
+    has a message on its way or is active (another daemon's agent holds it the same way, through its
+    daemon); a list, a call or a read in flight; a scope its own program has open on the daemon, a watched
+    message among them. A lazy tool can send only while it runs.
+  - `"mode":"eager"`: the container runs for as long as any agent has the tool or any connect is open on
+    it, so for as long as another daemon's agent lists it and that daemon is connected. An image that must
+    reach its agents at any time says `"mode":"eager"`.
+- **An open connect does not keep a lazy tool running, and neither do notifications.** Another daemon's
+  connect stays open while the tool is stopped. Whoever reads the tool's notifications holds nothing by
+  reading them: that stream starts no tool, and ends when the container does.
+- If the connect ends before the outcome is known, the answer is `{"error":…}`, and the message may have
+  reached the agent all the same. Nothing takes a message back.
+- An agent of the tool's own daemon calls as `kind: agent` and is messaged without `account`, under a
+  `message` grant the program declares (`{"agents":{"actions":["message"],"within":"attached"}}`).
 
 ## 3. The `.diverge` folder and the Containerfile
 
@@ -118,6 +202,11 @@ What it does, each MCP tool it serves, which arguments carry a credential, and h
 
 - A tool's members: `type`, `name`, `description`, `schema`, `memory`, `disk`, `mode` (`lazy` or `eager`),
   `scope` (`instance` or `template`), and optionally `frontend` and `api`.
+- **A tool's `mode` says when its container runs.** `lazy`: only while something holds or uses it, and it
+  is stopped the daemon's idle time after the last of that. `eager`: for as long as any agent has the tool
+  or any `tools connect` scope is open on it. An open `tools connect` scope does not keep a lazy tool
+  running, and a stream of its notifications does not either. A program that keeps state in memory between
+  calls, or must send when nobody is calling it, says `eager`. Every hold is listed in `diverge-tools`.
 - An agent's: `type` (`"agent"`), `name`, `description`, `schema`, `memory`, `disk`, `mode`, and at least
   one of `chat` and `structured_decisions` as an object. No `scope`, `frontend` or `api`.
 - Any member that is not one of its type's is an error, and an image with an invalid document cannot be
@@ -248,7 +337,7 @@ An image in the daemon's Store is named by its digest alone. It needs no `refere
 ### A tool
 
 A tool exists only while an agent has it, so testing a tool takes an agent. Any agent does for `tester`:
-Python-Agent, in the README's Examples, needs no model and no credential.
+`diverge/python-agent`, from the registry, needs no model and no credential (`diverge-images`).
 
 ```bash
 # a template of the image; nothing runs yet, and no tool exists yet
@@ -271,9 +360,12 @@ T="\"tool\":{\"template\":\"$TPL\",\"owner\":{\"agent\":{\"name\":\"tester\"}}}"
 diverge run logs "{\"of\":{\"type\":\"tool\",\"template\":\"$TPL\",\"owner\":{\"agent\":{\"name\":\"tester\"}}}}"
 ```
 
-- **`tools connect` calls the tool as you, a client**, by the tool's own unprefixed names:
-  `diverge run tools connect call-tool --name hello --arguments '{}' "{$T}"`. A tool that serves agents
-  only, or that answers by who the calling agent is, must be called as an agent, as above.
+- **`tools connect` calls the tool as you, a client**, by the tool's own unprefixed names, and only where
+  your `DIVERGE.md` says `"scope":"template"`:
+  `diverge run tools connect call-tool --name hello --arguments '{}' "{\"template\":\"$TPL\"}"`. Each
+  such command starts the tool if it is down and keeps nothing running after its one exchange. A tool
+  whose scope is `instance` answers `"not_found"` there. That one, a tool that serves agents only, and a
+  tool that answers by who the calling agent is, are called as an agent, as above.
 - **The prefix is your server's name.** If `list-tools` shows another prefix than you expect, it is what
   your server answers as `serverInfo.name`, folded.
 - **Look inside the container** when an answer is not enough:
@@ -404,7 +496,7 @@ curl -sS -X POST https://registry.diverge.network/namespaces/ronald/repositories
 
 ## 8. Releases with GitHub Actions
 
-The workflow is in this skill's folder, ready to copy. It is Messenger's, from the README's Examples, with
+The workflow is in this skill's folder, ready to copy. It is Messenger's, from [divergenetwork/Messenger](https://github.com/divergenetwork/Messenger), with
 the namespace made an input.
 
 | copy from `assets/github/` | to the repository's `.github/` | what it is |

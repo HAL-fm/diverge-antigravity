@@ -140,8 +140,8 @@ async fn run(
     State(client): State<Arc<Client>>,
     Json(request): Json<run::request::Request>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, Refusal> {
-    let request = match request {
-        run::request::Request::Chat { messages } => enqueue::request::Request { messages },
+    let messages = match request {
+        run::request::Request::Chat { messages } => messages,
         run::request::Request::StructuredDecisions(_) => {
             return Err((
                 StatusCode::BAD_REQUEST,
@@ -184,7 +184,7 @@ async fn run(
 
     installed().await?;
 
-    if request.messages.is_empty() {
+    if messages.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -195,7 +195,7 @@ async fn run(
     }
 
     let mut blocks = Vec::new();
-    for message in &request.messages {
+    for message in &messages {
         match spawn::blocks(&message.content) {
             Ok(converted) => blocks.extend(converted),
             Err(error) => return Err((StatusCode::BAD_REQUEST, Json(error))),
@@ -273,27 +273,19 @@ async fn run(
         },
     };
 
-    let stream = match spawn::spawn(
-        agent.clone(),
-        conversation_id,
-        request.messages,
-        blocks,
-        env,
-        claim,
-    )
-    .await
-    {
-        Ok(stream) => stream,
-        Err(error) => {
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "kind": "spawn",
-                    "error": error.to_string(),
-                })),
-            ));
-        }
-    };
+    let stream =
+        match spawn::spawn(agent.clone(), conversation_id, messages, blocks, env, claim).await {
+            Ok(stream) => stream,
+            Err(error) => {
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(serde_json::json!({
+                        "kind": "spawn",
+                        "error": error.to_string(),
+                    })),
+                ));
+            }
+        };
 
     let mut stream = Box::pin(stream);
     let mut held: Vec<Value> = Vec::new();
@@ -366,7 +358,19 @@ async fn run(
 
 async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<StatusCode, Refusal> {
     installed().await?;
-    if request.messages.is_empty() {
+    let messages = match request {
+        enqueue::request::Request::Chat { messages } => messages,
+        enqueue::request::Request::StructuredDecisions(_) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({
+                    "kind": "content",
+                    "error": "structured decisions are not supported by this agent",
+                })),
+            ));
+        }
+    };
+    if messages.is_empty() {
         return Err((
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({
@@ -376,13 +380,13 @@ async fn enqueue(Json(request): Json<enqueue::request::Request>) -> Result<Statu
         ));
     }
     let mut blocks = Vec::new();
-    for message in &request.messages {
+    for message in &messages {
         match spawn::blocks(&message.content) {
             Ok(converted) => blocks.extend(converted),
             Err(error) => return Err((StatusCode::BAD_REQUEST, Json(error))),
         }
     }
-    match spawn::enqueue(request.messages, blocks).await {
+    match spawn::enqueue(messages, blocks).await {
         Ok(()) => Ok(StatusCode::NO_CONTENT),
         Err(spawn::Closed) => Err((
             StatusCode::CONFLICT,

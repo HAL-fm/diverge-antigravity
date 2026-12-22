@@ -1,6 +1,6 @@
 ---
 name: diverge-config
-description: Configuring and operating a Diverge installation. Load it to choose the config root (`--config`, `DIVERGE_CONFIG`, `~/.diverge`); to read or change any setting of the daemon (`diverge daemon port|idle_seconds|admins|identity|postgres …`), the provider (`diverge provider port|identity|incoming|outgoing|podman|containers|volumes|images|messages|expose …`), the viewer (`diverge viewer port|redial|daemons|default …`) or the CLI itself (`diverge cli daemons …`, `diverge cli default …`); to move or wipe the provider's podman data, a volume store or the image Store; to sign an identity in, list or remove one (`diverge identities login`; the accounts at Diverge's own issuer, `diverge identity.diverge.network …`; `diverge run identities …` on the daemon's host); to start or stop the daemon, the provider or the viewer; or to work out what must be restarted after a change and why a connection or handshake is refused.
+description: Configuring and operating a Diverge installation. Load it to choose the config root (`--config`, `DIVERGE_CONFIG`, `~/.diverge`); to read or change any setting of the daemon (`diverge daemon port|idle_seconds|admins|identity|postgres|connections …`), the provider (`diverge provider port|identity|incoming|outgoing|podman|containers|volumes|images|expose …`), the viewer (`diverge viewer port|redial|daemons|default …`) or the CLI itself (`diverge cli daemons …`, `diverge cli default …`); to move or wipe the provider's podman data, a volume store or the image Store; to sign an identity in, list or remove one (`diverge identities login`; the accounts at Diverge's own issuer, `diverge identity.diverge.network …`; `diverge run identities …` on the daemon's host); to start or stop the daemon, the provider or the viewer; or to work out what must be restarted after a change and why a connection or handshake is refused.
 ---
 
 # Diverge: settings, identities, start and stop
@@ -101,8 +101,51 @@ diverge daemon postgres set remote --url postgres://diverge@db.example.com:5432/
   `CREATEDB`** (or be a superuser): the daemon makes a role and a database of its own for every
   compartment (see `postgres` in `diverge-storage`). **One daemon per Postgres server**: two daemons on
   one server are not supported.
-- What the daemon announces itself as, whether it accepts other daemons and whether it hears messages are not
-  settings here: they are on each provider's record (`diverge run providers edit`, skill `diverge-daemons`).
+- Another daemon reaches this one by dialling its `port`, as one of its accounts or administrators. Which
+  daemons this one reaches is not a setting: each is a record (`diverge run daemons add`, skill
+  `diverge-daemons`).
+
+### connections
+
+How many connections the daemon keeps to one **peer**, and how much one of them carries before it counts
+as full. A peer is an enabled provider on record, or a remote daemon whose record has an address (skill
+`diverge-daemons`). The six settings are the daemon's and hold for every peer alike.
+
+```bash
+diverge daemon connections min get            # 1
+diverge daemon connections min set 2
+diverge daemon connections max get            # 128
+diverge daemon connections max set 16
+diverge daemon connections frames_in get      # 128
+diverge daemon connections frames_in set 256
+diverge daemon connections frames_out get     # 128
+diverge daemon connections frames_out set 256
+diverge daemon connections bytes_in get       # 125000
+diverge daemon connections bytes_in set 250000
+diverge daemon connections bytes_out get      # 125000
+diverge daemon connections bytes_out set 250000
+```
+
+- Each of the six is read and written by itself; a `set` leaves the other five as they are. Every value is
+  a plain integer, `1` or more: `0` is refused.
+- `min`: the fewest connections the daemon keeps open to a peer, whether or not anything uses them.
+  `max`: the most it opens to one. Between the two the daemon decides by itself: it keeps one unused
+  connection ready whenever it can, more while unused ones are being used up, and closes an unused one
+  beyond that after fifteen seconds. While it has no connection to a peer, and for fifteen seconds after
+  the first one is made, each thing it asks of the peer gets a connection of its own, up to `max`.
+- **A `max` below `min` is no error and means `min`**: exactly that many connections. `max get` then
+  prints `min`'s number, which is the one the daemon goes by.
+- `frames_in`, `frames_out`, `bytes_in`, `bytes_out`: what one connection takes in and sends out in one
+  second, in frames and in bytes as they are on the wire, before it counts as full. `125000` bytes is one
+  megabit a second.
+- **The four are targets, not limits.** Nothing is refused, delayed or cut off for being over one. A
+  connection at any of its targets is full, and what the daemon opens next goes on another connection.
+  Lower targets spread the same work over more connections, up to `max`; higher ones over fewer.
+- A provider that dials the daemon (an `incoming` record) opens its own connections. The daemon opens and
+  closes none to it, so `min` and `max` change nothing there; the targets still decide which of its
+  connections new work goes on.
+- The daemon reads all six at its start. A change is `diverge daemon stop`, the `set`, `diverge daemon start`,
+  as for every daemon setting, and nothing else needs a restart.
 
 ## The provider's settings
 
@@ -271,22 +314,6 @@ diverge provider images capacity_used                       # {"capacity":…,"u
   `used`.
 - Enabling images makes the provider need podman at its next start.
 
-### messages
-
-```bash
-diverge provider messages enabled                           # true or false; true by default
-diverge provider messages enable                            # 30 messages per sending identity in every 60 seconds
-diverge provider messages disable
-diverge provider messages messages get                      # 30, or null while disabled
-diverge provider messages messages set 120
-diverge provider messages seconds get                       # 60, or null while disabled
-diverge provider messages seconds set 30
-```
-
-- Messages are direct messages between the daemons connected to the provider. They are relayed by default,
-  at 30 per sending identity in every 60 seconds. Disabled, none is relayed.
-- `messages` is the count and `seconds` the window; each is 1 or more.
-
 ### expose
 
 ```bash
@@ -317,26 +344,6 @@ diverge provider expose port set 15080
 - The provider removes any `diverge.network` header the outside caller sent and hands each request to the
   daemon that exposed the tool. That daemon marks the caller `public` and sends the request to the tool,
   which does its own authentication.
-
-### discovery and connections
-
-```bash
-diverge provider discovery enabled                          # true or false; true by default
-diverge provider discovery enable
-diverge provider discovery disable
-diverge provider connections enabled                        # true or false; true by default
-diverge provider connections enable
-diverge provider connections disable
-```
-
-- `discovery`: whether a daemon connected to the provider may announce itself there and list the others
-  that have. Disabled, nobody is announced or listed, and no daemon finds another through this provider.
-- `connections`: whether the provider relays a connection from one daemon to another. Disabled, no daemon
-  reaches another, or the tools it serves, through this provider.
-- The two are independent of each other and of `messages`. But a daemon finds the daemon it connects to or
-  messages through the provider's listing, so with `discovery` disabled a Diverge daemon neither connects
-  nor sends a message through this provider, whatever the other two say.
-- Each `enable` and `disable` is refused while the provider runs: stop it first.
 
 ### logging
 
@@ -828,7 +835,7 @@ start it. (Images: skill `diverge-images`.)
 | Message | Cause | Fix |
 |---|---|---|
 | `the daemon is running on this root … stop it first` (or `the provider …`, `the viewer …`) | A setting was written while the program runs | Stop it, change the setting, start it |
-| `` `containers` is disabled … enable it first `` (or `volumes`, `images`, `messages`, `expose`) | A setting of a part that is switched off | `diverge provider <part> enable` |
+| `` `containers` is disabled … enable it first `` (or `volumes`, `images`, `expose`) | A setting of a part that is switched off | `diverge provider <part> enable` |
 | `` the URL ends with `/` … `` / `the URL is not an http or https URL with a host …` / `the port is the provider's own port …` | An `expose` value the provider would not start with | Give a URL of that form, or another port |
 | `no account was named, and the daemon … has no default` | The CLI's daemon has no default account (this stops even `request-schema`) | `diverge cli daemons <INDEX> accounts add …` and `default set`, or pass `--account` |
 | `no daemon is named …` / `the daemon … has no account named …` | `--daemon` / `--account` name nothing the CLI has | `diverge cli daemons get`, then `diverge cli daemons <INDEX> accounts get` |
@@ -842,6 +849,8 @@ start it. (Images: skill `diverge-images`.)
 ## Not verified
 
 - No setting command was run while writing this; the behaviour is from the code.
+- What the `connections` settings do to a running daemon — how many connections it keeps to a peer, and
+  where it puts new work — is from the daemon source: no pool has been run live.
 - On Linux the provider must run as root while the CLI and daemon usually do not; whether they should share
   one root is not established.
 - What a daemon or provider does when its `identity` is not signed in, or is signed out — whether it refuses

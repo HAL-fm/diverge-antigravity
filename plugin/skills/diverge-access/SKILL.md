@@ -1,6 +1,6 @@
 ---
 name: diverge-access
-description: Who may do what on a Diverge daemon. Covers accounts (an (issuer, subject) identity the daemon admits), the daemon's administrators, roles and grants (every grant kind, every action, the make / over / tagging shapes, the attach grant that gives agents tools, `within` and tags), creators, requests (a question put to accounts and tools, and the one answer it gets), the host's identities as the daemon lists them, and how to diagnose a `forbidden` answer or a connection the daemon closes. Load it before running any `diverge run accounts …`, `diverge run roles …`, `diverge run requests …` or `diverge run identities …` command, when creating an account or a role for a person, an agent host or another daemon, when writing or narrowing a grant, when tagging records so grants can reach them, when disconnecting an account, when asking an account or a tool a question and waiting for its answer, when listening for the questions asked of this account, or whenever a Diverge request answers `forbidden`.
+description: Who may do what on a Diverge daemon. Covers accounts (an (issuer, subject) identity the daemon admits), the daemon's administrators, roles and grants (every grant kind, every action, the make / over / tagging shapes, the attach grant that gives agents tools, `within` and tags), creators, requests (a question put to accounts and tools, and the one answer it gets), the host's identities as the daemon lists them, and how to diagnose a `forbidden` answer or a connection the daemon closes. Load it before running any `diverge run accounts …`, `diverge run roles …`, `diverge run requests …` or `diverge run identities …` command, when creating an account or a role for a person, an agent host or another daemon, when writing or narrowing a grant, when tagging records so grants can reach them, when disconnecting an account, when asking an account or a tool a question and waiting for its answer, when listing and answering the questions asked of this account, or whenever a Diverge request answers `forbidden`.
 ---
 
 # Diverge access: accounts, roles, grants
@@ -37,12 +37,16 @@ Every body may also carry `relay` (see the `diverge-daemons` skill).
      edited or deleted (`"administrator"`). To stop it being an administrator, take it out of `admins`.
 4. **Admin status is local to one daemon.** Being an administrator of daemon A gives nothing on daemon B.
    A request relayed to B is served as whatever the presented identity is **on B**: a stored account there,
-   or one of B's own administrators.
+   or one of B's own administrators. Its `via` (whom it was relayed for: see `diverge-daemons`) is shown
+   with that account wherever B says who asked, and changes no grant: B judges the account alone.
 5. **A role holds grants; an account holds roles.** A role holds no roles. An account with no role may do
    nothing (it can still connect, and `info` needs no grant). A role's edit takes effect at each holder's
    next request.
 6. **Every request is judged fresh**: the account's roles are read inside the request, so a role edited or
    an account's roles changed applies at once. Editing or deleting an account also closes its connections.
+   A request that stays open is judged once, as it opens. A `tools connect` that another daemon holds open
+   for an agent of its own, for as long as that agent lists the tool, is one: a `connect` grant taken away
+   does not close it, and refuses the next one opened.
 
 ## Grants: the four shapes
 
@@ -57,7 +61,7 @@ parse; it is not `forbidden`).
 | **Tagging** | `{"agents":{"actions":["tag","untag"],"within":"any","tags":["crew"]}}` | `tag`/`untag`, how far, and which tags (`"any"` or a list). |
 | **Attach** | `{"tools_templates":{"actions":["attach","detach"],"within":"any","agents":"any"}}` | For `tools_templates` only: giving agents tools and taking them. Two reaches, the templates (`within`) and the agents (`agents`), and one grant must reach both. |
 | **The one thing** | `{"events":["list"]}` | For `postgres` and `events`: a bare array; nothing to narrow. |
-| **Through a provider** | `{"images":{"actions":["build","push","list"],"within":{"identities":[…]}}}` | For `providers`, `providers_daemons`, `images`: `within` is `"any"` or a provider reach, by identity, by the provider record's tags, or both. `images` has no bare-array form. |
+| **Through a provider** | `{"images":{"actions":["build","push","list"],"within":{"identities":[…]}}}` | For `providers` and `images`: `within` is `"any"` or a provider reach, by identity, by the provider record's tags, or both. `images` has no bare-array form. |
 
 Mixing shapes is malformed: `tag` among `actions` without `tags`, or `create` inside an Over object, does
 not decode. Write a making grant and an over grant as two separate grants.
@@ -88,12 +92,12 @@ not decode. Write a making grant and an over grant as two separate grants.
 ```
 
 Which member names records differs per kind; the table and the narrowing members per kind are in
-[references/grants.md](references/grants.md). For `providers`, `providers_daemons` and `images`, `within` is
+[references/grants.md](references/grants.md). For `providers` and `images`, `within` is
 `"any"`, `{"identities":[…]}`, or tags, and nothing narrows.
 
 ### The kinds
 
-`agents`, `agents_templates`, `tools`, `tools_templates`, `providers`, `providers_daemons`, `daemons`,
+`agents`, `agents_templates`, `tools`, `tools_templates`, `providers`, `daemons`,
 `accounts`, `roles`, `volumes`,
 `postgres`, `postgres_compartments`, `events`, `images`, `identities`. There is no separate `logs`, `frontend`, `api`, `exec` or `terminal`
 kind: those are *actions* inside the kinds that have them (`logs` over agents, tools and accounts;
@@ -127,8 +131,9 @@ grant of its own shape, over `tools_templates`:
 
 The first is one template on any agent; the second any template on one agent; the third tag to tag.
 Another daemon's tool has no template here: the attach grant reaches it only by `"within":"any"` or by a
-filter naming only its id in `ids`, and adding it also needs `relay` over the daemon's record. More in
-[references/grants.md](references/grants.md).
+filter naming only its id in `ids`, and adding it also needs `relay` over the daemon's record. Adding one
+gives more than a tool: the listing lets that tool message the agent, with no `message` grant judged. More
+in [references/grants.md](references/grants.md).
 
 **Every action of every kind, and which command needs it, is in
 [references/grants.md](references/grants.md).** Read it before writing a role.
@@ -266,8 +271,8 @@ What to know:
 - `no_role` (a role the daemon does not have) is answered before `forbidden` (no `grant` over a role named).
 - **`accounts edit` closes every connection the account holds**, so it reconnects as it now stands;
   `accounts delete` closes them too. What a deleted account created stays, keeping its creator.
-- **`accounts disconnect`** closes every connection a client has as the account (direct ones, and one
-  another daemon made as it through a provider), answers the count (`0` if none) without waiting, and
+- **`accounts disconnect`** closes every connection made as the account (a client's, and every one
+  another daemon dialled as it), answers the count (`0` if none) without waiting, and
   changes nothing else: the account may reconnect at once. An account may disconnect itself. It also works
   on an administrator. Use it to force a reconnect or to cut a session off; to keep
   someone out, delete the account or take its roles away.
@@ -288,14 +293,13 @@ are content blocks, exactly as a chat message's `content` is (`[{"type":"text","
 not data. The daemon reads neither.
 
 ```bash
-# Ask. Prints `created`, a `delivered` for each listener sent it, then `responded`, and ends.
-diverge run requests create '{"request":[{"type":"text","text":"Deploy to production?"}],"to":"all"}'
+# Ask. Prints `created`, then `responded` when somebody answers, and ends.
+diverge run requests create '{"request":[{"type":"text","text":"Deploy to production?"}],"respondable":true,"to":"all"}'
 #   {"created":{"id":"7c0e…"}}
-#   {"delivered":{"to":{"type":"client","identity":{"issuer":"…","subject":"ronald.alice"}}}}
 #   {"responded":{"response":[{"type":"text","text":"yes"}],"from":{"type":"client","identity":{"issuer":"…","subject":"ronald.alice"}}}}
 
 # Ask only some. Every member is optional.
-diverge run requests create '{"request":[{"type":"text","text":"ready?"}],"to":{"only":{
+diverge run requests create '{"request":[{"type":"text","text":"ready?"}],"respondable":true,"to":{"only":{
   "accounts":[{"issuer":"…","subject":"ronald.alice"}],
   "account_tags":["oncall"],
   "agents":[{"name":"helper"}],
@@ -303,43 +307,49 @@ diverge run requests create '{"request":[{"type":"text","text":"ready?"}],"to":{
   "tools":[{"template":"<tool template id>","owner":"template"}],
   "tool_tags":[]}}}'
 
-# Listen. Prints each request made of this account; answers are read from standard input, one JSON object a line.
-diverge run requests listen
-#   {"request":{"id":"7c0e…","request":[{"type":"text","text":"Deploy to production?"}],
-#               "from":{"type":"client","identity":{"issuer":"…","subject":"ronald.bob"}}}}
-# type on standard input:   {"id":"7c0e…","response":[{"type":"text","text":"yes"}]}
-#   {"delivered":{"id":"7c0e…"}}
+# List the requests pending that are made of this account, and end. --watch keeps the list open.
+diverge run requests list
+#   {"added":{"id":"7c0e…","request":[{"type":"text","text":"Deploy to production?"}],"respondable":true,
+#             "from":{"type":"client","identity":{"issuer":"…","subject":"ronald.bob"}},"created":"…"}}
+#   "listed"
+
+# Answer one, by its id, from any command.
+diverge run requests respond '{"id":"7c0e…","response":[{"type":"text","text":"yes"}]}'
+#   "responded"
 ```
 
-- **One answer.** The first listener whose answer the daemon takes has answered the request. Its line is
-  `{"delivered":{"id":…}}`; the creator's `responded` names it. Every other listener that was sent the
-  request gets `{"withdrawn":{"id":…}}`, and an answer from one of them is `{"not_delivered":{"id":…}}`.
-  The listener that answered gets no `withdrawn` for its own answer.
+- **`list` is a list like every other.** `added` for each request pending that is made of you, then
+  `"listed"`; with `--watch`, then `added` as one comes to be made of you and `removed` as one is answered,
+  taken back, or made of you no more. Without `--watch` the command ends at `"listed"`.
+- **`respond` is one command, one answer.** `"responded"`: your answer was taken. `"not_found"`: no
+  request pending made of you has that id (somebody answered first, its creator took it back, it never
+  existed, or it is made of others). `"not_respondable"`: it takes no answer. You need not have listed
+  it, and you may answer from a different command or connection than the one that listed it.
+- **One answer.** The first answer the daemon takes has answered the request; the creator's `responded`
+  names who gave it, and it is removed from every list. Every later answer is `"not_found"`.
+- **`respondable` is required on every `create`**: whether the request takes an answer. With `false`, the
+  request is a notice: it is listed as any other with `"respondable":false`, `respond` to it is
+  `"not_respondable"`, no `responded` is ever printed, and it ends only when its `create` command is ended.
 - **A request lives exactly as long as the `create` command.** Ending the command (or its connection
-  dropping) withdraws the request from everyone it was sent to. The daemon stores no request and sets no
-  time limit: `create` waits until somebody answers. Use `--timeout` to bound the wait.
-- **Late listeners are sent it.** A party that starts listening while a request is pending is sent it then,
-  and the creator gets its `delivered` then. A request is sent once on a listen. A party whose `listen`
-  ends and that listens again is sent every still-pending request again, including ones it was sent
-  before. The creator is told of each listener once, not once per redelivery.
-- **One `listen` per account, agent or tool**, across all its connections. A second answers `"already_open"`.
-- **`listen` never ends by itself.** Do not run it in the foreground of a task that must return: run it in
-  the background and write lines to its standard input. Standard input ending does not end the listen. A
-  line that is not `{"id":…,"response":[…]}` ends the command with an error.
-- **Ignore a `withdrawn` for an ID you never saw.**
-- **Who may be asked.** Listening needs no grant. Creating needs the `request` action, which exists in
+  dropping) takes the request back: it is removed from every list. The daemon keeps no request past that,
+  and none across a restart, and sets no time limit: `create` waits until somebody answers. Use
+  `--timeout` to bound the wait.
+- **Judged as you list.** Whether a request is made of you is judged each time the list is read, with
+  the creator's grants as they were at the create: gaining a tag it addresses adds it to your list, and
+  losing one removes it.
+- **Who may be asked.** Listing and answering need no grant. Creating needs the `request` action, which exists in
   three kinds, each with its own `within` and its own tags: `accounts`, `agents`, `tools`. The members of
   `to.only` are `accounts`, `account_tags`, `agents`, `agent_tags`, `tools` (each
   `{"template":…,"owner":…}`) and `tool_tags`. A tag in `account_tags` names accounts only; an agent or a tool carrying the same
   tag is not addressed by it.
   - A request goes to **everything it names that you may ask**, and silently skips the rest: an account,
     agent or tool the grant for its kind does not reach, the unreached members of a tag, a name that names
-    nothing. `"to":"all"` is the same with nothing narrowed. The `delivered` lines say who was sent it.
+    nothing. `"to":"all"` is the same with nothing narrowed.
   - It is refused only when it would go to nobody: `"no_recipient"` when no existing account, agent or tool is
     both named and reachable (also `{"only":{}}`, and `"all"` with nothing reachable).
-  - Recipients that exist but are not listening do not refuse it: the request is created and waits.
+  - Recipients that exist but are not listing do not refuse it: the request is created and waits.
   - No `request` grant of any of the three kinds: `"forbidden"`.
-- **Containers.** An agent and a tool can each listen and create, as itself, with the grants its image
+- **Containers.** An agent and a tool can each list, answer and create, as itself, with the grants its image
   declares. Another daemon's tool that an agent here lists is asked nothing: one named in `tools` is not
   addressed.
 - An administrator is addressed like any account: by its identity in `accounts`, or by a tag it carries.
@@ -449,7 +459,9 @@ For `"forbidden"`, work through this list:
 8. **Is the requester a container?** A tool's container and an agent's container each hold only what
    their image's program declared at registration, and are no account. No request is closed to a
    container as such: `frontend`, `api` and `tools connect` are judged for it as for an
-   account. See
+   account. One request is judged by no grant: an `agents message` that names `account`, which a tool's
+   own container sends to another daemon's agent that lists the tool. From any other requester it is
+   `forbidden`. See
    "Grants a container's image declares" in the grants reference.
 9. **Read the command log.** The daemon keeps every request a requester put, with whether it was let
    through. As an administrator (or with `logs` over accounts):

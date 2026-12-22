@@ -105,9 +105,9 @@ Every entry has `logs_index`, `created` and `type`. The common ones:
 | `tool_response` | That call's result. | `id` (the call's), `content`, `isError` |
 | `assistant_refusal` | The model declined. | `text` |
 | `user_structured_decisions` | A structured decision that landed, whole. | `id` (the log's number for it), `key`, `content`, `questions`, `sender` |
-| `structured_decisions_response` | The agent's answers to one. | `id`, `decisions`: question id → `{"noul":n}`, `{"choice":value,"probabilities":{value:n}}` or `{"score":n,"probabilities":[n…]}`. `choice` (highest probability, alphabetically first on a tie) and `score` (sum of probability × level position, first level 0) are the daemon's, computed as the item is written |
+| `structured_decisions_response` | The agent's answers to one. | `id`, `key` (the decision's it answers, as the agent said it), `decisions`: question id → `{"noul":n}`, `{"choice":value,"probabilities":{value:n}}` or `{"score":n,"probabilities":[n…]}`. `choice` (highest probability, alphabetically first on a tie) and `score` (sum of probability × level position, first level 0) are the daemon's, computed as the item is written |
 | `notification` | Something about the run itself. | `message`, `is_fatal` |
-| `error` | A run that would not start, or a message the agent refused. | `error` (free-form) |
+| `error` | A run that would not start, or a message the agent refused. The same error several times in a row is one entry. | `error` (free-form), `count`, `latest` |
 
 Also `user_image_content`, `user_audio_content`, `user_resource`, `user_resource_link`,
 `assistant_image_content`, `assistant_audio_content`. The complete tables for all three logs, with every
@@ -118,8 +118,18 @@ Reading rules:
 - A run reads `deployed`, then `active … inactive` stretches, then `undeployed`. An `undeployed` with no
   `reason` was expected (idle timeout after `idle_seconds`, or a delete); the agent starts again on its
   next message. A run that never came up leaves an `error` and no `deployed`.
+- **Repeated errors are one entry.** An error the same as the entry right before it (also an error, the
+  same `error` member for member) is not a new entry: that entry's `count` goes up by one and its `latest`
+  becomes the time of this one. Its `created` stays the first time, and that is what `created_from` and
+  `created_to` filter on. Anything else in between starts a new entry with `count` 1. An eager agent that
+  cannot start retries every 5 seconds, so expect one `error` with a large `count`, not thousands of
+  entries.
+- **A watch can send an entry again.** While you watch a log (`"watch":true`, or `agents message` with
+  `watch`), that repeated `error` is sent again, whole, with the same `logs_index`, each time its `count`
+  rises. Keep the later one in the earlier one's place. It does not count toward `count`.
 - Only `user_*` entries carry `sender`: `{"type":"client","identity":{…}}` for an account or
-  administrator, `{"type":"agent",…}` or `{"type":"tool",…}` for a message sent through the daemon.
+  administrator (with `"via":[…]` where the message was relayed here for others: see `diverge-daemons`), `{"type":"agent",…}` or `{"type":"tool",…}` for a message sent through the daemon. A tool
+  another daemon runs, which the agent lists, is a sender too: `{"type":"tool","template":…,"owner":{"daemon":{…}}}`.
 - A `user_*` entry has `key` and `sender` together, or neither: one the program emitted with no key, or
   under a key of no message enqueued on that run, is kept with neither.
 - A message is the run of `user_*` parts sharing one `key`. Messages that were waiting while the agent
@@ -127,11 +137,13 @@ Reading rules:
 - A reply may come as several `assistant_text_content` entries; join the texts between an `active` and the
   next `inactive`. Entries with `parent_tool_call_id` belong to a sub-agent spawned by that tool call.
 - **Matching a decision to its answers**: both carry a numeric `id` the daemon assigns as it writes. A
-  decision takes the next id (one more than the highest before it, `0` first). The first response after a
-  decision takes that decision's id. Any other response (a second one, or one with no decision before it)
-  takes the next id. So `decision, response, response, decision, response` reads `0, 0, 1, 2, 2`: a
-  response answers the decision with the same `id`, and a response whose id no decision has was
-  unprompted. `"include":["structured_decisions_response"]` in the logs request narrows to the answers.
+  decision takes the next id (one more than the highest before it, `0` first). A response whose `key` is
+  that of a decision not yet answered takes that decision's id. Any other response (no `key`, or a key no
+  unanswered decision has) takes the next id. An agent may answer several decisions at once and in any
+  order, so `decision a, decision b, response b, response a, response` (the last with no key) reads
+  `0, 1, 1, 0, 2`: a response answers the decision with the same `id`, and a response whose id no
+  decision has was unprompted. `"include":["structured_decisions_response"]` in the logs request narrows
+  to the answers.
 - `_meta["diverge.network"]` on a chunk is the daemon's attestation of which agent spoke.
 
 ### What a tool log holds
@@ -140,11 +152,17 @@ Reading rules:
 (`caller`, `name`, `arguments`) answered exactly once by `call_result` (`call` = the call's `logs_index`,
 `result`), `call_error` (`call`, `error`) or `call_interrupted` (`call`); `read` (`caller`, `uri`) answered
 by `read_result`, `read_error` or `read_interrupted` (each with `read`); `notification` (`to`,
-`notification`); `error` (the daemon's own); `command` (a request the tool's container put to the daemon:
+`notification`); `error` (the daemon's own; `count` and `latest` as an agent's); `command` (a request the tool's container put to the daemon:
 `path`, `request`, `allowed`). `caller` is `{"kind":"agent","template":…,"index":…,"name":…,"image":…}`,
-`{"kind":"client","identity":{…},"scope":…}` or
+`{"kind":"client","identity":{…},"scope":…}` (with `"agent":{"template":…,"index":…}` beside them where
+another daemon connected for one of its agents) or
 `{"kind":"tool","tool":{"kind":"tool","image":…,"template":…,"owner":…},"scope":…}`. `tools/list` and
 `resources/list` are not logged.
+
+For another daemon's tool that an agent here lists, `deployed` and `undeployed` tell of this daemon's
+connects to it, not of its container: it is `deployed` for as long as an agent here lists it and the other
+daemon is reached. Whether its container runs is in the other daemon's log of the tool, read through a
+relay.
 
 ### What a command log holds
 
@@ -170,14 +188,18 @@ diverge run events list --watch                              # then {"changed":{
 - **An event is one edge**: `id`, `sender`, `receiver`, `count`. The first occurrence adds the edge with
   `count` 1; each later one raises `count`. A thousand messages between one pair is one event.
 - **What creates an occurrence**: a message enqueued to an agent (receiver is an agent), an MCP tool call
-  into a tool, an MCP resource read into a tool (receiver is a tool). The event does not say which; the
-  receiver's kind implies it. Nothing else is recorded: no body, no arguments, no result, no time.
+  into a tool, an MCP resource read into a tool (receiver is a tool), and a message a tool here sends
+  another daemon's agent over a connect (receiver is the account that daemon connects as). The event does
+  not say which; the receiver's kind implies it. Nothing else is recorded: no body, no arguments, no
+  result, no time.
 - **Parties** are named by what never changes, never by name:
   `{"kind":"account","issuer":…,"subject":…}` (an account or an administrator),
   `{"kind":"agent","template":…,"index":…}`, `{"kind":"tool","template":…,"owner":…}` (owner
-  `"template"` or `{"agent":{"template":…,"index":…}}`). Another daemon's tool is never a party: it stands
-  as the party that first listed it. To turn an agent party into a name, match `template` and `index`
-  against `agents list`; a tool party is already how `tools get` names the tool.
+  `"template"`, `{"agent":{"template":…,"index":…}}`, or `{"daemon":{"daemon":"<daemon record id>",…}}` for
+  another daemon's tool that an agent here lists). To turn an agent party into a name, match `template` and
+  `index` against `agents list`; a tool party is already how `tools get` names the tool.
+- **Another daemon's tool is a party in its own right**: the receiver of the calls and reads an agent here
+  makes into it, and the sender of each message it sends an agent that lists it.
 - **Filter**: `parties` (either side), `senders`, `receivers`; every member given must hold. `count`
   bounds only the initial listing, to the latest that many by id; what arrives after `"listed"` is uncapped.
 - An edge is removed when either party is deleted (`{"removed":{…}}` when watching).
@@ -203,15 +225,14 @@ Leaves with `--watch`:
 
 - Lists: `accounts list`, `roles list`, `agents list`, `agents templates list`, `tools list`,
   `tools templates list`,
-  `providers list`, `providers daemons list`, `daemons list`, `volumes list`, `postgres list`, `postgres compartments list`,
-  `events list`. The three lists that return templates (`agents templates list`,
+  `providers list`, `daemons list`, `volumes list`, `postgres list`, `postgres compartments list`,
+  `events list`, `requests list`. The three lists that return templates (`agents templates list`,
   `tools templates list`, `tools list`) need a body stating `arguments`, for example
   `'{"arguments":false}'`.
 - Filetrees: `agents filetree`, `tools filetree` (they end at the
   first snapshot without `--watch`; see `diverge-agents` and `diverge-tools`).
 
-Not watchable this way: `identities list` (one snapshot answer), `logs` (use `"watch":true` in the body),
-`providers daemons listen` (always open).
+Not watchable this way: `identities list` (one snapshot answer), `logs` (use `"watch":true` in the body).
 
 What counts as a change depends on the record: an agent's `active`, `deployed`, `last_active`,
 `logs_index`; an account's `connected`; a provider's `status` and `capacity`; an event's `count`. The
@@ -229,7 +250,7 @@ diverge run --timeout 120 agents list --watch '{"names":["echo"]}' \
 ## 4. `diverge run info`
 
 ```bash
-diverge run info                              # {"info":{"version":"1.0.5"}}
+diverge run info                              # {"info":{"version":"1.0.8"}}
 diverge run --daemon b info
 diverge run info '{"relay":["<daemon id>"]}'  # the remote's version: also tests the relay
 ```

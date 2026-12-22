@@ -12,8 +12,6 @@ WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
 COPY agy agy
-COPY antigravity-tool antigravity-tool
-COPY antigravity antigravity
 
 RUN cargo build --release --locked -p diverge-agentic-loop-agy
 

@@ -1,14 +1,14 @@
 {
   "name": "diverge",
   "displayName": "Diverge",
-  "version": "1.0.5",
-  "description": "Operate Diverge daemons, providers, containers, skills, the agy CLI harness, and the Antigravity App connector.",
+  "version": "1.0.8",
+  "description": "Operate Diverge 1.0.8 daemons, providers, containers, skills, the agy CLI harness, and connect local Antigravity via Diverge Citizen.",
   "author": "Joseph Garrigan",
   "homepage": "https://diverge.network",
   "repository": "https://github.com/HAL-fm/diverge-antigravity",
   "suggestedPrompts": [
     "Load the diverge skill and check the status of my daemon, provider, and running agents.",
-    "Help me set up a Diverge agent using the agy CLI harness with my Google account.",
-    "Help me connect my Google Antigravity App desktop to Diverge using the antigravity agent and tool."
+    "Load the diverge-citizen skill and connect this Antigravity session to a Diverge Citizen agent.",
+    "Help me set up a Diverge agent using the agy CLI harness with my Google account."
   ]
 }

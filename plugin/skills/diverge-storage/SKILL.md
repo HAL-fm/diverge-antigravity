@@ -266,6 +266,7 @@ Key rules: `volume_mode` must equal the volume's actual mode or the start fails;
 required for an `ephemeral` FUSE mount and forbidden otherwise; no mount path may be the root or lie
 inside another mount; a persistent volume cannot be FUSE-served while a container mounts it or
 another serve holds it; a FUSE mount with `"daemon":"<record id>"` reaches a volume on another daemon,
+over one of the connections this daemon keeps to that daemon,
 judged here only by `relay` over that record; a FUSE mount whose serve is lost ends the run
 (`mount_lost`). Full rules, the capability flags and every start error are in
 [references/mounting.md](references/mounting.md). The agent create and edit commands are in
@@ -388,7 +389,7 @@ How each compartment goes away:
 |---|---|
 | an agent's `instance` | with the agent's delete |
 | an agent's `template` | with the agent template's delete |
-| a tool's `instance` | with the tool: when nothing has the tool any more (no agent declares or lists it and no `tools connect` is open on it), or with the delete of the agent that owns it. **A tool you take from its agent loses this database at once** |
+| a tool's `instance` | with the tool: when its agent has it no more (neither declares nor lists it), or with the delete of that agent. **A tool you take from its agent loses this database at once** |
 | a tool template's `template` | **only** with the tool template's delete (`tools templates delete`). It stays while the tools made from the template come and go, and no `postgres compartments delete` removes it |
 | an `image` | only by `postgres compartments delete`. An agent's image: only while no existing agent template contains the digest. A tool's image: only while no existing tool template contains the digest |
 
@@ -520,7 +521,8 @@ Answers:
   template that contains the image). Nothing changed.
 - `"in_use"`: a container holds a connection through it.
   Nothing changed. Wait for the container to stop and retry. A tool stays up until nothing holds it
-  for `idle_seconds`, and an agent that has it holds an eager one (see `diverge-tools`).
+  for `idle_seconds`, and an agent that has it, or a `tools connect` scope open on it, holds an eager one
+  (see `diverge-tools`).
 - To empty a tool template's `template` compartment, take the tool from every agent that has it, then
   `diverge run tools templates delete '{"id":"<id>"}'`. An agent that comes to have the same template
   again gets a new tool with new, empty compartments.

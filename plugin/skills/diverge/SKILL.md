@@ -37,11 +37,11 @@ into tasks and run the protocol once per task.
 | Template | An image plus the memory and disk it gets beyond what the image needs, and its arguments, which carry any credential the image needs. Its `arguments` are shown only to an account that holds the `arguments` grant, and only when the request asks for them. Its id is a hash of its content: creating the same template twice answers the same id. There are agent templates and tool templates. A tool template is the same template whether you create it or an agent's image declares it. |
 | Agent | One container made from an agent template. A lazy agent (its image's `mode`) starts when it is messaged, is stopped after `idle_seconds` of disuse (default 10), and starts again on the next message; an eager agent's container is kept running for as long as the agent exists. Its record and log persist. |
 | Tool | An MCP-server container: one tool template under one owner (one agent, or nobody in particular, as the tool image's `scope` says). There is one family of tools. A tool has no name and no index, and no request makes, edits or deletes one: it exists while an agent **has** it, and is deleted at once when nothing does. |
-| Having a tool | An agent has a tool two ways: its image **declares** the tool's template (a dependency, for the stock images the `dependencies` argument), or its record **lists** it, which you change with `diverge run agents edit` (a JSON Patch on `/tools/<tool template id>`), while the agent runs or not. |
+| Having a tool | An agent has a tool two ways: its image **declares** the tool's template (a dependency, which its program answers when its container registers), or its record **lists** it, which you change with `diverge run agents edit` (a JSON Patch on `/tools/<tool template id>`), while the agent runs or not. |
 | Another daemon's tool | A tool another daemon runs, listed on an agent here by an entry of its `tools` that names the daemon. Nothing runs here; the agent uses it as any tool. |
 | Volume | Storage a provider holds, mounted into containers and readable and writable as files through the daemon. |
 | Events | The daemon's graph of who sent what to whom (accounts, agents, tools). |
-| Remote daemon | A record on this daemon of another daemon, reached through a provider both are connected to. Its id is a short base62 hash. |
+| Remote daemon | A record on this daemon of another daemon: the identity that daemon answers as, the identity this daemon presents to it (an account there), and the address this daemon dials it at. Its id is a short base62 hash of the two identities. |
 | Relay | `"relay": [<daemon id>, …]` in any request body: this daemon forwards the request to that remote daemon, which serves it as the account the record names. |
 | Viewer | `diverge-viewer`, a desktop app that draws one daemon's board (providers, accounts, agents, tools, events). It keeps its own list of daemons and accounts, as the CLI does (`diverge viewer daemons …`, `diverge viewer default …`), and is started on one of them and stopped with `diverge viewer start [--daemon <name>] [--account <name>]` and `diverge viewer stop`; its window's title names the daemon. One per root. |
 
@@ -57,15 +57,12 @@ something to click.
 | `diverge://agents/<template id>/<index>/<tab>` | an agent |
 | `diverge://tools/<tool template id>/<tab>` | a tool that is nobody's in particular (its image's `scope` is `template`) |
 | `diverge://tools/<tool template id>/<agent template id>/<agent index>/<tab>` | a tool an agent owns (its image's `scope` is `instance`), by that agent |
-| `diverge://remote-tools/<tool template id>/<way>/logs` | another daemon's tool that is nobody's in particular there. `<way>` is the daemon record's id, then each further daemon of the route, each led by a `.` |
-| `diverge://remote-tools/<tool template id>/<way>/<agent name>/logs` | another daemon's tool, by the agent that owns it there, named by name |
-| `diverge://remote-tools/<tool template id>/<way>/<agent template id>/<agent index>/logs` | the same, the agent named by template and index |
+| `diverge://remote-tools/<tool template id>/<way>/logs` | another daemon's tool, which is nobody's in particular there. `<way>` is the daemon record's id, then each further daemon of the route, each led by a `.` |
 
 - `<tab>` is `logs`, `filesystem`, `console` or `frontend`. An agent has no `frontend`; an account and
   another daemon's tool have `logs` alone.
 - An agent is named by its template id and index, as its list item carries them, never by its name; a tool
-  by its template id and its owner. The one exception is an agent on another daemon, named as the agent's
-  `tools` entry names it.
+  by its template id and its owner. A link to another daemon's tool names the daemon and no agent there.
 - A link names no daemon. It is read against the daemon it is shown from: the daemon whose log holds it, or
   the daemon a request came from. Write links to things on your own daemon.
 - Each part is percent-encoded as in any URL: everything but letters, digits, `-`, `.`, `_` and `~`. An
@@ -88,7 +85,7 @@ diverge [--config <dir>] run [--daemon <name>] [--account <name>] [--jq <filter>
 ```
 
 - A **family** is a group of requests: `agents`, `tools`, `volumes`… Some nest: `agents templates
-  create`, `providers daemons list`, `agents connect call-tool`. `info` and `logs` are requests with no family.
+  create`, `postgres compartments list`, `agents connect call-tool`. `info` and `logs` are requests with no family.
 - **BODY** is one JSON object, as one shell argument. Absent, it is `{}`. Single-quote it in the shell.
 - `--daemon` and `--account` pick a daemon and an account by the names the CLI has them under; absent, the
   CLI's defaults. They, `--jq` and `--timeout` may be written anywhere after `run`.
@@ -185,13 +182,13 @@ owns none: it is a path through the others' commands, for one kind of work.
 
 | Task | Skill | Commands it owns |
 |---|---|---|
-| The config root; every setting of the daemon, the provider, the viewer and the CLI; signing identities in; the accounts at Diverge's own issuer; starting and stopping a server; ports; what needs a restart; the identities on the daemon's host | `diverge-config` | `diverge daemon start\|stop` and its settings (`port`, `idle_seconds`, `admins`, `identity`, `postgres`), `diverge provider start\|stop` and its settings (`port`, `identity`, `incoming`, `outgoing`, `podman`, `containers`, `volumes`, `images`, `messages`, `expose`), `diverge viewer start\|stop` and its settings (`port`, `redial`, `daemons`, `default`), `diverge cli daemons …` and `diverge cli default`, `diverge identity.diverge.network accounts\|subjects\|refresh-tokens …` (with `accounts username get\|set`), `diverge identities login\|list\|remove`, `diverge run identities list\|tag\|untag\|login` |
+| The config root; every setting of the daemon, the provider, the viewer and the CLI; signing identities in; the accounts at Diverge's own issuer; starting and stopping a server; ports; what needs a restart; the identities on the daemon's host | `diverge-config` | `diverge daemon start\|stop` and its settings (`port`, `idle_seconds`, `admins`, `identity`, `postgres`, `connections`), `diverge provider start\|stop` and its settings (`port`, `identity`, `incoming`, `outgoing`, `podman`, `containers`, `volumes`, `images`, `expose`), `diverge viewer start\|stop` and its settings (`port`, `redial`, `daemons`, `default`), `diverge cli daemons …` and `diverge cli default`, `diverge identity.diverge.network accounts\|subjects\|refresh-tokens …` (with `accounts username get\|set`), `diverge identities login\|list\|remove`, `diverge run identities list\|tag\|untag\|login` |
 | Agent templates and agents: create, get, list, edit, delete, tag; sending a message; MCP into an agent; an agent's files, exec, terminal, mounts | `diverge-agents` | `diverge run agents …` (including `agents templates …` and `agents connect …`) |
 | Tool templates; giving an agent a tool and taking one away; what a tool is, its owner, and when it is deleted; a tool's files, exec, terminal, frontend, API and usage; MCP exchanges with a tool | `diverge-tools` | `diverge run tools …` (including `tools templates …` and `tools connect …`), and `diverge run agents edit` on `/tools/<tool template id>` |
-| Images: an image's `DIVERGE.md`, digests and references, building images into the provider, what each stock image takes as arguments, credentials included | `diverge-images` | `diverge run images read\|build\|push\|merge\|publish\|list\|get\|delete` |
+| Images: an image's `DIVERGE.md`, digests and references, building images into the provider, where agent and tool images are published (the registry) and fetching an image's latest digest, what an image takes as arguments, credentials included | `diverge-images` | `diverge run images read\|build\|push\|merge\|publish\|list\|get\|delete` |
 | Volumes and their files; the daemon's Postgres and the compartments of it each container reaches | `diverge-storage` | `diverge run volumes …`, `diverge run postgres …` (including `postgres compartments …`) |
-| Accounts, roles, grants, tags and `within`, admins; why something is `forbidden`; asking accounts and tools a question and answering the ones asked of you | `diverge-access` | `diverge run accounts …`, `diverge run roles …`, `diverge run requests create\|listen` |
-| Provider records on the daemon; other daemons visible through a provider and messaging them; remote daemon records; `relay`; giving an agent a tool that another daemon runs | `diverge-daemons` | `diverge run providers …` (including `providers daemons list\|listen\|message`), `diverge run daemons …` |
+| Accounts, roles, grants, tags and `within`, admins; why something is `forbidden`; asking accounts and tools a question and answering the ones asked of you | `diverge-access` | `diverge run accounts …`, `diverge run roles …`, `diverge run requests create\|list\|respond` |
+| Provider records on the daemon; remote daemon records and how one daemon reaches another; `relay`; giving an agent a tool that another daemon runs | `diverge-daemons` | `diverge run providers …`, `diverge run daemons …` |
 | Reading what happened: logs of an agent, tool or account; the event graph; watching lists; the daemon's version; shaping output with `--jq` | `diverge-logs` | `diverge run logs`, `diverge run events list`, `diverge run info` |
 | Making an agent or a tool of your own and releasing it: what its program must answer, its `DIVERGE.md` and Containerfile, building and testing its image with the CLI, the token for the registry's API, the registry repository and its trusted publisher, the GitHub release workflow, the version of Diverge an image is built for | [`diverge-development`](../diverge-development/SKILL.md) | None of its own. It uses `diverge run images build\|read`, `diverge run tools …`, `diverge run agents …`, `diverge identity.diverge.network accounts token`, and the HTTP API of `registry.diverge.network` |
 
@@ -206,7 +203,6 @@ Choosing when a task seems to fit two:
   `diverge-config`.
 - Building an image that exists, and reading any image's document, is `diverge-images`. Writing an image
   of your own, testing it, publishing it at the registry and releasing it is `diverge-development`.
-- Installing Diverge from source is not a skill: it is `reports/SETUP_INSTRUCTIONS_1.md` in the repository.
 
 ## A first look at an installation
 

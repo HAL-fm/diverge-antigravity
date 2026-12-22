@@ -5,8 +5,6 @@
 # It is not run by itself. Each image has a workflow of its own that
 # calls it, run by hand:
 #   - `release-agy.yml` (`agy`)
-#   - `release-antigravity-tool.yml` (`antigravity-tool`)
-#   - `release-antigravity.yml` (`antigravity`)
 
 name: release image
 

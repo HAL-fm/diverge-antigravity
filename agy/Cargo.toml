@@ -1,6 +1,6 @@
 [package]
 name = "diverge-agentic-loop-agy"
-version = "1.0.5"
+version = "1.0.8"
 publish = false
 edition.workspace = true
 authors.workspace = true

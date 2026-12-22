@@ -1,6 +1,6 @@
 ---
 name: diverge-images
-description: Container images in Diverge — what an image reference is (`{digest, references:[{registry,name}]}`), where a provider gets an image from (its Store, its podman cache, a listed registry, the caller), how to build an image on a provider with `diverge run images build` and get its digest, the image's `/.diverge/DIVERGE.md` (frontmatter `type` of `agent` or `tool`, `name`, `description`, `schema`, `memory`, `disk`, `mode`, a tool's `scope`, `frontend` and `api`; a tool's MCP server must name itself), the `diverge run images read` command (the one way to an image's `DIVERGE.md`), and a reference of every image in the repository — the six agent-loop images (python, lone, openrouter, codex, hermes, cc) and the example images (courier, taskboard, memory, alarm, chat, human, human-desk) with each one's `arguments`, the credential members among them, dependencies and a minimal template body. Load it when you need an image digest for a template, when a deploy fails with the image unavailable or "the provider pulls from no registry the image's references name", when you need to know what `arguments` an image takes or which of them carries its credential, when you build or rebuild an image, or when you read an image's DIVERGE.md.
+description: Container images in Diverge — what an image reference is (`{digest, references:[{registry,name}]}`), where a provider gets an image from (its Store, its podman cache, a listed registry, the caller), how to build an image on a provider with `diverge run images build` and get its digest, the image's `/.diverge/DIVERGE.md` (frontmatter `type` of `agent` or `tool`, `name`, `description`, `schema`, `memory`, `disk`, `mode`, a tool's `scope`, `frontend` and `api`; a tool's MCP server must name itself), the `diverge run images read` command (the one way to an image's `DIVERGE.md`), and where agent and tool images are published — the registry (https://diverge.network/registry, its images pulled from `registry.diverge.network`), fetching an image's latest digest from it, finding what `arguments` an image takes and the credential among them, what every agent image shares (its mode, runs of its own, the tools its program declares) and the `diverge/python-agent` image with a minimal template body. Load it when you need an image digest for a template, when you look for an agent or tool image to use, when a deploy fails with the image unavailable or "the provider pulls from no registry the image's references name", when you need to know what `arguments` an image takes or which of them carries its credential, when you build or rebuild an image, or when you read an image's DIVERGE.md.
 ---
 
 # Diverge images
@@ -12,8 +12,8 @@ may be fetched. The daemon keeps no record of images; it reaches one through a p
 that can supply it.
 
 This skill covers: the image reference, where a provider finds an image, building one into the
-provider's store, `/.diverge/DIVERGE.md`, the `images read` command, and what each image in the repository
-takes. Templates, agents and tools themselves are in `diverge-agents` and `diverge-tools`.
+provider's store, `/.diverge/DIVERGE.md`, the `images read` command, and where agent and tool images are
+published and how to learn what one takes. Templates, agents and tools themselves are in `diverge-agents` and `diverge-tools`.
 
 ## The image reference
 
@@ -24,7 +24,7 @@ Every place that names an image (an agent template, a tool template, an agent im
 {
   "digest": "sha256:9f2c…",
   "references": [
-    { "registry": "docker.io", "name": "diverge-local/python" }
+    { "registry": "registry.diverge.network", "name": "diverge/python-agent" }
   ]
 }
 ```
@@ -153,8 +153,7 @@ Otherwise create a volume and upload the source to it (`diverge-files`).
 ### Rules
 
 - **A Containerfile sees only its context.** One that copies from several folders needs a context that
-  holds them all: the Containerfiles in this repository (`diverge-agents/*/Containerfile`,
-  `diverge-examples/*/*/Containerfile`) take the repository root as their context.
+  holds them all, such as the root of a workspace whose crates it copies.
 - **The Store is the daemon's.** An image built here runs for this daemon on that provider with nothing
   pulled. Another daemon does not see it.
 - **Rebuild images whenever the inside-container contract changes** (the SDK's
@@ -340,7 +339,8 @@ diverge run images merge '{
     `"created":false` means the daemon already owned that exact image there.
     The same images merged on any provider give the same digest.
   - `"unavailable"`: an image named, or a platform taken of it, was found on no source. Check the digest,
-    that the provider or daemon holding it is connected, and that it holds that platform
+    that the provider holding it is connected or the daemon holding it answers at its record's address,
+    and that it holds that platform
     (`diverge run images list`).
   - `"platform_repeated"`: two entries take the same platform. One image holds a platform once: name
     `platforms` on the entries so they do not overlap.
@@ -453,8 +453,8 @@ without knowing the image.
 ---
 {
   "type": "tool",
-  "name": "chat",
-  "description": "A chat between a person and the agent that has it, with a live web page.",
+  "name": "my-tool",
+  "description": "What the tool is, in one line.",
   "schema": { "type": "object", "additionalProperties": false, "description": "…" },
   "memory": 268435456,
   "disk": 268435456,
@@ -463,7 +463,7 @@ without knowing the image.
   "frontend": true
 }
 ---
-# Chat
+# My tool
 
 Prose: what the image runs, its tools, the credentials its arguments carry, how to run it.
 ```
@@ -473,7 +473,7 @@ Another tool's frontmatter, and an agent's:
 ```json
 {
   "type": "tool",
-  "name": "memory",
+  "name": "my-notebook",
   "description": "A notebook of notes that outlasts an agent's conversation.",
   "schema": { "type": "object", "additionalProperties": false },
   "memory": 268435456,
@@ -486,8 +486,8 @@ Another tool's frontmatter, and an agent's:
 ```json
 {
   "type": "agent",
-  "name": "openrouter",
-  "description": "An agent that runs a chat-completions loop against OpenRouter.",
+  "name": "my-agent",
+  "description": "An agent that runs a chat-completions loop against a model.",
   "schema": { "type": "object" },
   "memory": 536870912,
   "disk": 1073741824,
@@ -572,7 +572,8 @@ What each member means:
   container gets beyond them, and the container's limit is the sum.
 - `mode` — both types, required. No template and no declaration says another.
   - A tool's: `lazy`: every tool made from the image runs while anything holds it. `eager`: it is held as
-    well by any agent that has it, running or not (see `diverge-tools` for the list of holds).
+    well by any agent that has it, running or not, and by any `tools connect` scope open on it (see
+    `diverge-tools` for the list of holds). An open `tools connect` scope holds no lazy tool.
   - An agent's: `lazy`: the agent's container runs while something holds it (a message, an
     `agents connect`, a file operation, a command or terminal, a run its own program asked for) and is
     stopped once the daemon's idle time passes with nothing holding it. This is every agent before
@@ -586,7 +587,8 @@ What each member means:
   template, nobody's in particular). No template and no declaration says another, and it applies to every
   tool of the image, however an agent came to have it. It does not decide
   what the tool's databases are (see `postgres` in `diverge-storage`), except that a `template` tool has
-  no `instance` database.
+  no `instance` database. Only a `template` tool is served to `tools connect`, so only a `template` tool
+  is one an agent on another daemon can list (`diverge-tools`, `diverge-daemons`).
 - `frontend` — a tool's image only. `true` when the program serves a web UI beneath `/frontend` (see the
   `frontend` commands in `diverge-tools`). To look like the rest of Diverge in the person's
   theme, the page links `<link rel="stylesheet" href="/diverge/theme.css">` and
@@ -596,7 +598,7 @@ What each member means:
   `--radius-md`… as in `diverge-theme/theme.css`). The viewer answers both on the frontend's own
   address, outside `/frontend`, and keeps the page's `data-theme` the person's. Elsewhere both are
   missing, so a page keeps fallback values of its own. Not taking them is allowed: the page is its
-  maker's. The example `chat`, `human-desk` and identity pages take them.
+  maker's.
 - `api` — a tool's image only. `true` when the program answers plain HTTP beneath `/api`, for a caller
   that already knows its protocol: an agent or another tool over its daemon connection, or a person with
   the CLI (see the `api` commands in `diverge-tools`). A frontend is pages for a person; an API is
@@ -654,14 +656,21 @@ What each member means:
     tools an agent has whose names fold alike get `name`, `name-2`, `name-3`.
 - **What a program is handed.** Its `POST /run` body is tagged: `{"type":"chat","messages":[…]}`,
   `{"type":"structured_decisions","key":…,"content":[…],"questions":[…]}`, or `{"type":"autonomous"}`
-  (nothing given: a run the program asked for itself, below). A program that declares
-  structured decisions answers that run by echoing the decision as one `user_structured_decisions` chunk,
-  saying its answers in one `structured_decisions_response` chunk, and ending the stream. Its answers are
-  probabilities only — `{"noul":n}`, `{"probabilities":{"<option value>":n,…}}` for a choice,
-  `{"probabilities":[n,…]}` for a score, one per level in order. It names no `choice` and states no
-  `score`: a `score` member makes the chunk malformed, and the daemon computes both for the log. `POST /enqueue`
-  is chat only: the proxy never enqueues a decision, and hands a program nothing while a decision's run is
-  open. Chat messages are enqueued onto an autonomous run as onto a chat run.
+  (nothing given: a run the program asked for itself, below). Its `POST /enqueue` body is tagged the same
+  way, `{"type":"chat","messages":[…]}` or one `{"type":"structured_decisions",…}`, and the proxy only ever
+  sends a run its own kind: chat to a chat or autonomous run, decisions to a run a decision started. The
+  other kind waits for the run to end. A program that declares structured decisions echoes each decision
+  it takes as one `user_structured_decisions` chunk, and answers it in one `structured_decisions_response`
+  chunk whose `key` is the decision's key: that key is the only thing tying an answer to its decision, and
+  an answer without it is logged as answering nothing. It may answer several decisions at once, in any
+  order; one that answers one at a time simply holds the `/enqueue` of the next decision (answers it late)
+  until it is free, and the proxy sends nothing else meanwhile. If the run ends first, the proxy drops
+  that held call itself and starts the next run on the decision; an answer sent after the run ended is
+  ignored. The run ends when the program's last look
+  finds nothing queued, as a chat run does. Its answers are probabilities only — `{"noul":n}`,
+  `{"probabilities":{"<option value>":n,…}}` for a choice, `{"probabilities":[n,…]}` for a score, one per
+  level in order. It names no `choice` and states no `score`: a `score` member makes the chunk malformed,
+  and the daemon computes both for the log.
 - **A run of its own: `POST /autonomous`.** An agent's program asks the proxy for a run with nothing
   given by `POST http://127.0.0.1:80/autonomous`, no body (the Rust SDK's `Client::autonomous()`). The
   proxy answers `204` and posts the program's `/run` with `{"type":"autonomous"}`: at once if no run is in
@@ -671,7 +680,8 @@ What each member means:
   `404`. The run carries no message, so there is nothing to echo: the program works from its own state
   and ends the stream when it is done.
 - **Echo what you take.** A program says a request back as it takes it up: a chat message as its user
-  parts, a decision as its `user_structured_decisions` chunk, each under the `key` it was handed. The echo
+  parts, a decision as its `user_structured_decisions` chunk, each under the `key` it was handed (and a
+  decision's answer carries that key again). The echo
   is how the daemon logs the request with its sender, and how a sender watching (`"watch":true`) finds its
   request in the log. A request accepted and never echoed is answered `"dropped"` to a watcher.
   A user part's `key` is optional: leave it out for a part that is of no message this run was handed, such
@@ -679,9 +689,6 @@ What each member means:
   with no sender and no key.
 - The body states, in prose, the tools the image serves and which of its arguments carry a credential.
   Read it before writing a template.
-
-The images in this repository generate their schema from their Rust argument types; running the
-image's program with `--schema` prints the same schema as the frontmatter carries.
 
 ## `diverge run images read`: can the daemon supply an image, and one ask of it
 
@@ -762,7 +769,8 @@ Rules:
 - **Only sources the caller's grants reach are asked**: a provider where a `providers` grant holds `read`
   over it, a remote daemon where a `daemons` grant holds `relay` over its record. See `diverge-access`.
   A remote daemon is asked as the account this daemon holds there, which needs its own grants on that
-  daemon too.
+  daemon too. It is asked over one of the connections this daemon keeps to it; a remote daemon that is
+  not reached supplies nothing.
 - **The document is recorded.** Once the daemon has read a document for a digest it keeps it (a digest
   never changes what it ships) and answers `--info` from its record, asking the source nothing. Only a
   document is recorded: a `"missing"` and an `{"error":…}` are asked again. The image must still be
@@ -780,69 +788,69 @@ Grant: `read` over providers and `relay` over daemons, for example
 `{"providers":{"actions":["read"],"within":"any"}}`. There is no grant over images for it, and no `read`
 over daemons: `relay` is the one grant to use a remote daemon.
 
-## The images in this repository
+## Agent and tool images at the registry
 
-Each image's directory holds its `Containerfile` and its `DIVERGE.md`. Build any of them as shown
-above with `-f <dir>/Containerfile .`.
+Agents and tools for Diverge are published as images at the [registry](https://diverge.network/registry):
+its [agents](https://diverge.network/registry/agents) and its [tools](https://diverge.network/registry/tools).
+Each image's page states what the image does and how it is put into use. The images are served from
+`registry.diverge.network`, which every provider pulls from by default, each under `<namespace>/<image>`
+(`diverge/python-agent`, `diverge/messenger`, `ronald/openrouter-unofficial-agent`).
 
-| image dir | `name` | kind | required `arguments` | credential in the arguments |
-|---|---|---|---|---|
-| `diverge-agents/lone` | `lone` | agent, local LoNE bundle (macOS) | `bundle` | none |
-| `diverge-agents/openrouter` | `openrouter` | agent | `model`, `api_key` | `api_key`: the OpenRouter key |
-| `diverge-agents/codex` | `codex` | agent | `model`, `auth` | one, inside `auth`, by `auth.method`: `api_key`, `access_token`, `identity_token`, or `auth` (a whole `auth.json`, whose refreshed login the agent keeps itself) |
-| `diverge-agents/hermes` | `hermes` | agent | `provider`, `model` | inside `provider` and inside each toolset that needs one; see the hermes reference |
-| `diverge-agents/cc` | `cc` | agent (Claude Code) | `model` | none |
-| `diverge-examples/tools/courier` | `courier` | tool: eager, `template` | `{}` | none |
-| `diverge-examples/tools/taskboard` | `taskboard` | tool: eager, `template` | `{}` | none |
-| `diverge-examples/tools/memory` | `memory` | tool: lazy, `instance` | `{}` | none |
-| `diverge-examples/tools/alarm` | `alarm` | tool: eager, `template` | `{}` | none |
-| `diverge-examples/tools/chat` | `chat` | tool: eager, `instance`, has a frontend | `{}` | none |
-| `diverge-tools/identity-diverge-network` | `identity-diverge-network` | tool: lazy, `instance`, has a frontend | `{}` | none |
-| `diverge-tools/spatial` | `spatial` | tool: lazy, `template`; a world of buildings where an agent's place is a tag on its record | `buildings`, optional `tag_prefix` | none |
-| `diverge-tools/announcer` | `announcer` | tool: lazy, `template`; messages the agents standing in the places its `tags` name | `tags` | none |
-| `diverge-tools/steward` | `steward` | tool: lazy, `instance`, has a frontend and an API; a person's page onto a `spatial` world | `buildings`, optional `tag_prefix` | none |
-| `diverge-examples/agents/human` | `human` | agent, no model; answered by a person at its `human-desk` | `{"desk": <the human-desk image>}` | none |
-| `diverge-examples/tools/human-desk` | `human-desk` | tool: eager, `instance`, has a frontend and an API | `{}` | none |
+This repository holds no image to use. `diverge-agents` and `diverge-tools` are deprecated: no longer built
+with the workspace and no longer maintained. Their successors are at the registry.
 
-The python agent is not in this repository. It is [Python-Agent](https://github.com/divergenetwork/Python-Agent), a repository of its own, published as
-`registry.diverge.network/diverge/python-agent`: an agent with no model, whose one required argument is `python`
-and which takes no credential.
+To use an image from the registry:
 
-Each agent image states `"memory":536870912,"disk":1073741824`. Each tool image states
-`"memory":268435456,"disk":268435456`.
+1. **Find it** on the registry's pages. Name only an image listed there.
+2. **Get its latest digest.** A template names a digest, never a tag:
 
-Full per-image detail — every argument, every credential member and its value shape, dependencies and
-a minimal working template body:
+   ```bash
+   curl -s https://registry.diverge.network/namespaces/<namespace>/repositories/<image>/tags/latest
+   # {"name":"latest","digest":"sha256:…","diverge_version":"…",…}
+   ```
 
-- [references/agent-loop-images.md](references/agent-loop-images.md) — python, lone,
-  openrouter, codex, cc, and the shared `dependencies` member.
-- [references/hermes.md](references/hermes.md) — hermes: every provider id and its credential members, every
-  toolset.
-- [references/example-images.md](references/example-images.md) — courier, taskboard, memory, alarm,
-  chat, human, human-desk.
+   `diverge_version` is the version of Diverge the image is built for. Never copy a digest from a page, a
+   skill or an old template: fetch it again.
+3. **Read what it takes** in its `DIVERGE.md`: the schema of its `arguments`, and the prose that says which
+   tools it serves, which argument carries a credential, and how it is set up.
 
-### Credentials are arguments
+   ```bash
+   diverge run images read --info --jq '.info? // empty | .schema' \
+     '{"image":{"digest":"<digest>","references":[{"registry":"registry.diverge.network","name":"<namespace>/<image>"}]}}'
+   diverge run images read --info --jq '.info? // empty | .body' '{"image":{…}}'
+   ```
 
-A credential an image needs (an API key, a token, a login document) is a member of its `arguments`,
-set in the template. There is no other place for one.
+4. **Name it in a template** by that digest, with that reference:
+   `{"digest":"<digest>","references":[{"registry":"registry.diverge.network","name":"<namespace>/<image>"}]}`.
+
+What every agent image shares (its mode, runs of its own, the tool templates its program declares) and
+`diverge/python-agent`, the agent with no model that these skills' examples use, with a minimal template body:
+[references/agent-images.md](references/agent-images.md).
+
+### Credentials
+
+A credential an image takes as an argument (an API key, a token, a login document) is a member of its
+`arguments`, set in the template. An image may instead keep its credential elsewhere: the unofficial agents
+at the registry take none as an argument and sign in from a keyring, a tool of their own image whose key is
+set through its MCP tools (`ronald/openrouter-unofficial-agent` and `ronald/openrouter-unofficial-keyring`, for
+one). The image's `DIVERGE.md` says which.
 
 - Anyone who may see the template's arguments sees the credential. A template comes back without its
   `arguments` unless the request says `"arguments": true` and the account holds the `arguments` grant
   over it (`diverge-agents`, `diverge-tools`, `diverge-access`). Give that grant narrowly.
 - The daemon's command log replaces a created template's `arguments` with `"[redacted]"`.
 - The arguments are in the template's hash: a new credential is a new template and a new agent.
-- A login that refreshes (codex's `auth.json`, hermes's `oauth` documents) is kept by the agent itself,
-  in its own `instance` database, and used while the argument it was kept for is unchanged.
 - Never echo or log a credential; build the body from a file rather than typing the value into a command.
 
 ### How dependencies work for an image (summary)
 
-Every agent-loop image accepts a `dependencies` argument: a list of tool templates the
-daemon deploys and serves to the agent as MCP servers. Each is an ordinary tool template, the same one
+An agent's program declares tool templates when its container registers: a list the daemon deploys and
+serves to the agent as MCP servers. Which tools they are is the image's own, written into its program or
+taken from its arguments, as its `DIVERGE.md` says. Each is an ordinary tool template, the same one
 `diverge run tools templates create` would make, with the same id. Each entry is
 `{"image":{…},"extra_memory":N,"extra_disk":N,"arguments":{…}}`, optionally with a `provider` and volume mounts or mounts of the agent's own paths, and its image must be a `tool` image. It states no `mode` and no `scope`: the tool image's own document does. A credential a
 dependency needs is a member of its own `arguments`. Details and lifecycle are in `diverge-tools`; the entry shape is in
-[references/agent-loop-images.md](references/agent-loop-images.md).
+[references/agent-images.md](references/agent-images.md).
 
 ## Troubleshooting
 
@@ -851,7 +859,7 @@ dependency needs is a member of its own `arguments`. Details and lifecycle are i
 | Start error "the provider pulls from no registry the image's references name" or "the image names no registry" | The image body has no `references` entry naming a registry the provider lists. Add one (`docker.io` for the default provider). |
 | Start error saying the image is unavailable | The digest is not in the daemon's Store on that provider and no listed registry serves it. Build it with `diverge run images build` on that provider and use the digest it prints. |
 | The image deploys but its program misbehaves against the proxy | The image predates the current inside-container contract. Rebuild it from current source. |
-| Start error naming an argument, or saying a credential is missing or empty | The template's `arguments` lack the credential member the image requires (see the per-image reference). Make a new template that carries it (a new template id) and a new agent from it. |
+| Start error naming an argument, or saying a credential is missing or empty | The template's `arguments` lack the credential member the image requires (see the image's `DIVERGE.md`). Make a new template that carries it (a new template id) and a new agent from it. |
 | `images read` answers `"not_found"` for a local image | No connected provider has the image in the daemon's Store or serves it from a listed registry, and no remote daemon holds it. An image only in a provider's cache does not count. Build it on a connected provider with `diverge run images build`. |
 | A rebuilt image has the same tag but templates still run the old one | Templates name digests. A rebuild is a new digest: make a new template with it. |
 
@@ -865,9 +873,6 @@ dependency needs is a member of its own `arguments`. Details and lifecycle are i
 - Running a container from a Store image whose template names no `references` is from the daemon's
   code (it asks who holds the digest when no registry matches), not run live.
 - macOS and Linux build commands are from code and the setup report, not run live.
-- `diverge-agents/cc` takes no credential and says Claude Code logs in by itself; how a login
-  reaches the container (for example a mount of its credential directory) was not established.
-- The `memory` / `disk` values the images state are starting points, not measured minimums.
 
 ## When this task is done
 
